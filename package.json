@@ -1,0 +1,12 @@
+{
+  "name": "dobbhypay",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix backend-express install && npm --prefix frontend-angular install && npm --prefix frontend-angular run build",
+    "start": "npm --prefix backend-express start"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
