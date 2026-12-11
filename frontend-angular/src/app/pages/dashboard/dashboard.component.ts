@@ -996,7 +996,33 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
       margin-bottom: 14px;
       font-family: inherit;
     }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .card label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #a3a3a3;
+      margin-bottom: 6px;
+      letter-spacing: 0.3px;
+    }
+    .card input:not([type="checkbox"]):not([type="radio"]),
+    .card select {
+      width: 100%;
+      background: #0c0c0f;
+      border: 1px solid #2a2a2e;
+      border-radius: 10px;
+      padding: 11px 14px;
+      color: #fff;
+      font-size: 14px;
+      font-family: inherit;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .card input::placeholder { color: #666; }
+    .card input:focus, .card select:focus {
+      outline: none;
+      border-color: #FF6B00;
+      box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.18);
+    }
     .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
   `],
 })
