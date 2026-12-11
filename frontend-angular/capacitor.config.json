@@ -1,0 +1,9 @@
+{
+  "appId": "com.dobbypay.app",
+  "appName": "DobbyPay",
+  "webDir": "dist/frontend-angular/browser",
+  "server": {
+    "url": "https://dobbypay-web.onrender.com",
+    "cleartext": false
+  }
+}

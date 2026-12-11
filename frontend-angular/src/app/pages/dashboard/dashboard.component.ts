@@ -5,6 +5,7 @@ import { AuthService } from '../../services/auth.service';
 import {
   ActivityLog,
   AdminTransactionsResult,
+  AiBuilderResult,
   ApiService,
   BankCheckResult,
   Client,
@@ -321,6 +322,59 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
 
         <!-- ADMIN & SUPER ADMIN TAB -->
         @if (tab() === 'admin' && isAdminUser()) {
+          <!-- AI CODE, WEBSITE & APK BUILDER -->
+          <div class="card" style="margin-bottom: 16px;">
+            <div class="card-head">
+              <h2>AI Code, Website &amp; APK Builder</h2>
+            </div>
+            <form (ngSubmit)="runAiBuilder()" class="two-col" style="margin-bottom: 14px;">
+              <div>
+                <label>Target</label>
+                <select name="bTarget" [(ngModel)]="builderTarget">
+                  <option value="website">Website (HTML)</option>
+                  <option value="function">Backend Function (Node.js)</option>
+                  <option value="apk">Android APK (Capacitor)</option>
+                </select>
+              </div>
+              <div style="grid-column: 1 / -1;">
+                <label>Requirement</label>
+                <textarea name="bPrompt" rows="4" [(ngModel)]="builderPrompt" placeholder="Describe what to build, e.g. a landing page for a salon with booking form"></textarea>
+              </div>
+              <div style="grid-column: 1 / -1;">
+                <button type="submit" class="btn btn-primary" [disabled]="builderBusy()">
+                  {{ builderBusy() ? 'Generating...' : 'Generate Code' }}
+                </button>
+              </div>
+            </form>
+
+            @if (builderResult(); as b) {
+              <p class="muted" style="font-size: 13px; margin-bottom: 10px;">
+                {{ b.summary }} <small>(source: {{ b.source }})</small>
+              </p>
+              @if (b.files.length > 1) {
+                <div class="filter-bar" style="margin-bottom: 10px;">
+                  @for (f of b.files; track f.path; let i = $index) {
+                    <button type="button" class="btn btn-ghost" (click)="builderFileIndex.set(i)">{{ f.path }}</button>
+                  }
+                </div>
+              }
+              @if (b.files[builderFileIndex()]; as f) {
+                <pre style="background:#0c0c0f;border:1px solid #2a2a2e;border-radius:10px;padding:14px;max-height:360px;overflow:auto;font-size:12px;color:#e5e5e5;white-space:pre-wrap;">{{ f.content }}</pre>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+                  <span class="muted" style="font-size:12px;">{{ f.path }}</span>
+                  <button type="button" class="btn btn-primary" (click)="downloadBuilderFile(f)">Download File</button>
+                </div>
+              }
+              @if (b.build_steps.length > 0) {
+                <ol class="muted" style="margin-top: 12px; padding-left: 20px; font-size: 13px;">
+                  @for (step of b.build_steps; track $index) {
+                    <li>{{ step }}</li>
+                  }
+                </ol>
+              }
+            }
+          </div>
+
           <!-- TRANSACTIONS & AMOUNTS (where admin checks money movement) -->
           <div class="card" style="margin-bottom: 16px;">
             <div class="card-head">
@@ -1006,7 +1060,8 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
       letter-spacing: 0.3px;
     }
     .card input:not([type="checkbox"]):not([type="radio"]),
-    .card select {
+    .card select,
+    .card textarea {
       width: 100%;
       background: #0c0c0f;
       border: 1px solid #2a2a2e;
@@ -1081,6 +1136,12 @@ export class DashboardComponent implements OnInit {
   readonly bankCheckLoading = signal(false);
   readonly bankCheckResult = signal<BankCheckResult | null>(null);
   readonly adminTxn = signal<AdminTransactionsResult | null>(null);
+
+  builderPrompt = '';
+  builderTarget: 'website' | 'function' | 'apk' = 'website';
+  readonly builderBusy = signal(false);
+  readonly builderResult = signal<AiBuilderResult | null>(null);
+  readonly builderFileIndex = signal(0);
   readonly invoiceDetail = signal<Invoice | null>(null);
   newUpi = {
     bank_name: '',
@@ -1219,6 +1280,31 @@ export class DashboardComponent implements OnInit {
 
   closeInvoice(): void {
     this.invoiceDetail.set(null);
+  }
+
+  runAiBuilder(): void {
+    const prompt = this.builderPrompt.trim();
+    if (!prompt) {
+      this.flash('Describe what you want to build first.');
+      return;
+    }
+    this.builderBusy.set(true);
+    this.api.aiBuilder(prompt, this.builderTarget).subscribe({
+      next: (res) => {
+        this.builderResult.set(res);
+        this.builderFileIndex.set(0);
+        this.builderBusy.set(false);
+      },
+      error: (err) => {
+        this.builderBusy.set(false);
+        this.flash(err?.error?.error || 'Code generation failed.');
+      },
+    });
+  }
+
+  downloadBuilderFile(file: { path: string; content: string }): void {
+    const name = file.path.split('/').pop() || 'file.txt';
+    this.downloadBlob(new Blob([file.content], { type: 'text/plain;charset=utf-8' }), name);
   }
 
   runBankCheck(): void {

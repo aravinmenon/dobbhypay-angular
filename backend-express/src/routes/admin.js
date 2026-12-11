@@ -215,6 +215,109 @@ router.put('/gateway-config', requireAuth, requireRole('admin', 'super_admin'), 
   }
 });
 
+// AI Builder: turns a requirement into starter code (website, backend function, or APK config).
+// Output is returned to the admin for review and download only. Nothing is executed or written on the server.
+const BUILDER_SYSTEM_PROMPTS = {
+  website:
+    'You generate a single-file static website. Return ONLY JSON: {"summary": string, "files": [{"path": string, "content": string}], "build_steps": [string]}. Use a black (#0a0a0a) and orange (#FF6B00) theme. Do not load scripts from unknown hosts.',
+  function:
+    'You generate one Node.js CommonJS Express handler: module.exports = async function handler(req, res). Return ONLY JSON with the same shape. Never read environment secrets or touch the filesystem.',
+  apk:
+    'You generate Capacitor configuration files for an Android wrapper of the DobbyPay web app. Return ONLY JSON with the same shape.',
+};
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// POST /api/admin/ai-builder (admin & super_admin)
+router.post('/ai-builder', requireAuth, requireRole('admin', 'super_admin'), async (req, res) => {
+  const prompt = String(req.body?.prompt || '').trim().slice(0, 4000);
+  const target = ['website', 'function', 'apk'].includes(req.body?.target) ? req.body.target : 'website';
+  if (!prompt) return res.status(400).json({ error: 'Requirement prompt is required.' });
+
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (apiKey) {
+    try {
+      const r = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: BUILDER_SYSTEM_PROMPTS[target] },
+            { role: 'user', content: prompt },
+          ],
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = await r.json();
+      const parsed = JSON.parse(data.choices?.[0]?.message?.content || '{}');
+      if (Array.isArray(parsed.files) && parsed.files.length > 0) {
+        return res.json({
+          success: true,
+          source: 'ai',
+          summary: String(parsed.summary || ''),
+          files: parsed.files.map((f) => ({ path: String(f.path), content: String(f.content) })),
+          build_steps: Array.isArray(parsed.build_steps) ? parsed.build_steps.map(String) : [],
+        });
+      }
+    } catch {
+      // Fall back to the starter templates below
+    }
+  }
+
+  let files;
+  let buildSteps;
+  if (target === 'function') {
+    const commentLines = prompt.split(/\r?\n/).map((l) => `// ${l}`).join('\n');
+    files = [
+      {
+        path: 'handler.js',
+        content: `${commentLines}\n\nmodule.exports = async function handler(req, res) {\n  return res.json({ ok: true, requirement: ${JSON.stringify(prompt)} });\n};\n`,
+      },
+    ];
+    buildSteps = ['Mount handler.js on an Express route inside backend-express/src/routes', 'Commit and deploy'];
+  } else if (target === 'apk') {
+    files = [
+      {
+        path: 'capacitor.config.json',
+        content: JSON.stringify(
+          {
+            appId: 'com.dobbypay.app',
+            appName: 'DobbyPay',
+            webDir: 'dist/frontend-angular/browser',
+            server: { url: 'https://dobbypay-web.onrender.com', cleartext: false },
+          },
+          null,
+          2
+        ),
+      },
+    ];
+    buildSteps = [
+      'Run the GitHub Actions workflow "Build DobbyPay Android APK" (Actions tab, Run workflow)',
+      'Download app-debug.apk from the run artifacts and install it on an Android phone',
+    ];
+  } else {
+    files = [
+      {
+        path: 'index.html',
+        content: `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DobbyPay Generated Site</title>\n<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0a0a;color:#fff;font-family:system-ui,sans-serif;padding:40px;text-align:center}h1{color:#FF6B00}p{color:#ccc;max-width:640px;white-space:pre-wrap}</style>\n</head>\n<body><main><h1>DobbyPay</h1><p>${escapeHtml(prompt)}</p></main></body>\n</html>\n`,
+      },
+    ];
+    buildSteps = ['Save index.html and open it in a browser, or deploy it to any static host'];
+  }
+
+  return res.json({
+    success: true,
+    source: 'template',
+    summary: `Starter ${target} generated from your requirement. Set OPENAI_API_KEY on Render for full AI generation.`,
+    files,
+    build_steps: buildSteps,
+  });
+});
+
 // POST /api/admin/check-bank-account (admin & super_admin)
 // Verifies the IFSC branch via the public IFSC directory and looks up the
 // DobbyPay ledger balance for a registered UPI account. It does NOT fetch the

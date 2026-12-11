@@ -88,6 +88,14 @@ export interface AdminTransactionsResult {
   }>;
 }
 
+export interface AiBuilderResult {
+  success: boolean;
+  source: 'ai' | 'template';
+  summary: string;
+  files: Array<{ path: string; content: string }>;
+  build_steps: string[];
+}
+
 export interface BankCheckResult {
   success: boolean;
   ifsc_verified: boolean;
@@ -414,6 +422,10 @@ export class ApiService {
 
   getAdminTransactions(limit = 100): Observable<AdminTransactionsResult> {
     return this.http.get<AdminTransactionsResult>('/api/admin/transactions', { params: { limit } });
+  }
+
+  aiBuilder(prompt: string, target: 'website' | 'function' | 'apk'): Observable<AiBuilderResult> {
+    return this.http.post<AiBuilderResult>('/api/admin/ai-builder', { prompt, target });
   }
 
   updateAdminGatewayConfig(payload: {
