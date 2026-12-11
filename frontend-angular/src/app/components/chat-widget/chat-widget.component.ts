@@ -60,7 +60,7 @@ import { ApiService, ChatMessage } from '../../services/api.service';
 
         <button type="button" class="chat-fab" (click)="toggle()" [attr.aria-label]="open() ? 'Close support chat' : 'Open support chat'">
           @if (!open()) {
-            <svg class="chat-bolt" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+            <svg class="chat-bolt" viewBox="0 0 24 24" width="40" height="40" aria-hidden="true">
               <defs>
                 <linearGradient id="chatBoltGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                   <stop offset="0%" stop-color="#FFC15E" />
@@ -92,28 +92,25 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       gap: 12px;
     }
     .chat-fab {
-      width: 56px;
-      height: 56px;
-      border-radius: 50%;
-      background: #0e0e0e;
+      width: 48px;
+      height: 48px;
+      background: transparent;
       color: #FF6B00;
-      border: 1.5px solid rgba(255, 107, 0, 0.55);
-      font-size: 22px;
+      border: none;
+      padding: 0;
+      font-size: 24px;
       cursor: pointer;
-      box-shadow: 0 10px 30px rgba(255, 107, 0, 0.35);
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+      transition: transform 0.2s;
     }
     .chat-fab:hover {
-      transform: scale(1.06);
-      border-color: #FF6B00;
-      box-shadow: 0 12px 34px rgba(255, 107, 0, 0.55);
+      transform: scale(1.1);
     }
     .chat-bolt {
       display: block;
-      filter: drop-shadow(0 0 6px rgba(255, 107, 0, 0.45));
+      filter: drop-shadow(0 0 8px rgba(255, 107, 0, 0.55));
     }
     .chat-window {
       width: 340px;
