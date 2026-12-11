@@ -77,15 +77,66 @@ router.get('/validate', async (req, res) => {
         success: true,
         valid: true,
         registered: true,
+        source: 'dobbypay',
         account: rows[0],
-        message: `Verified: ${rows[0].account_holder} (${rows[0].bank_name})`,
+        message: `Verified (DobbyPay): ${rows[0].account_holder} (${rows[0].bank_name})`,
       });
     }
+
+    // Live third-party NPCI VPA verification via Razorpay (when keys are configured)
+    const rzpKey = process.env.RAZORPAY_KEY_ID;
+    const rzpSecret = process.env.RAZORPAY_KEY_SECRET;
+    if (rzpKey && rzpSecret) {
+      try {
+        const auth = Buffer.from(`${rzpKey}:${rzpSecret}`).toString('base64');
+        const r = await fetch('https://api.razorpay.com/v1/payments/validate/vpa', {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ vpa: raw }),
+          signal: AbortSignal.timeout(8000),
+        });
+        const data = await r.json();
+        if (r.ok && data?.success) {
+          return res.json({
+            success: true,
+            valid: true,
+            registered: true,
+            source: 'razorpay',
+            account: {
+              upi_id: data.vpa || raw,
+              account_holder: data.customer_name || 'Verified UPI Holder',
+              bank_name: raw.split('@')[1]?.toUpperCase() || 'UPI',
+            },
+            message: `Verified via NPCI: ${data.customer_name || 'Valid UPI'} (${data.vpa || raw})`,
+          });
+        }
+        return res.json({
+          success: true,
+          valid: false,
+          registered: false,
+          source: 'razorpay',
+          message: data?.error?.description || 'UPI ID does not exist on NPCI.',
+        });
+      } catch (e) {
+        return res.json({
+          success: true,
+          valid: true,
+          registered: false,
+          source: 'format',
+          message: 'Valid UPI format (third-party verification temporarily unreachable).',
+        });
+      }
+    }
+
     return res.json({
       success: true,
       valid: true,
       registered: false,
-      message: 'Valid UPI format (external / unregistered in DobbyPay).',
+      source: 'format',
+      message: 'Valid UPI format. Set RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in Render to verify real NPCI name.',
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
