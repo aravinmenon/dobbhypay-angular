@@ -69,6 +69,43 @@ import { ApiService, Offer } from '../../services/api.service';
       </div>
     </section>
 
+    <!-- COSMIC ORBITAL ABOUT SECTION (Acmegrade-style) -->
+    <section class="orbital-about" id="about-platform">
+      <div class="orbital-stars"></div>
+      <div class="orbital-glow"></div>
+      <div class="orbital-ring-wrap" aria-hidden="true">
+        <div class="orbital-ring">
+          <span class="orbit-sphere s1"></span>
+          <span class="orbit-sphere s2"></span>
+          <span class="orbit-sphere s3"></span>
+          <span class="orbit-sphere s4"></span>
+          <span class="orbit-sphere s5"></span>
+          <span class="orbit-sphere s6"></span>
+          <span class="orbit-sphere s7"></span>
+          <span class="orbit-sphere s8"></span>
+          <span class="orbit-sphere s9"></span>
+          <span class="orbit-sphere s10"></span>
+          <span class="orbit-sphere s11"></span>
+          <span class="orbit-sphere s12"></span>
+        </div>
+      </div>
+
+      <div class="orbital-content">
+        <span class="orbital-kicker">ABOUT DOBBYPAY</span>
+        <div class="orbital-divider"></div>
+        <h2 class="orbital-title">
+          WE ARE A SMART BILLING<br />
+          AND UPI PAYMENTS<br />
+          PLATFORM
+        </h2>
+        <p class="orbital-sub">
+          FOR BUSINESSES ENVISIONING TO BE<br />
+          SUCCESSFUL IN THE REAL WORLD<br />
+          THROUGH AUTOMATION
+        </p>
+      </div>
+    </section>
+
     <!-- FEATURES -->
     <section class="section" id="features">
       <div class="container">
@@ -492,6 +529,119 @@ import { ApiService, Offer } from '../../services/api.service';
       color: var(--text2);
       margin: 12px auto 28px;
       max-width: 560px;
+    }
+
+    /* ── Cosmic Orbital About Section (Acmegrade-style) ── */
+    .orbital-about {
+      position: relative;
+      min-height: 540px;
+      padding: 96px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 20% 80%, rgba(255, 107, 0, 0.14), transparent 45%),
+        radial-gradient(circle at 82% 78%, rgba(255, 160, 40, 0.12), transparent 42%),
+        radial-gradient(circle at 50% 45%, #12101a 0%, #07070c 70%, #050508 100%);
+      border-top: 1px solid rgba(255, 107, 0, 0.12);
+      border-bottom: 1px solid rgba(255, 107, 0, 0.12);
+    }
+    .orbital-stars {
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(1.5px 1.5px at 12% 24%, rgba(255, 255, 255, 0.65), transparent),
+        radial-gradient(1px 1px at 28% 72%, rgba(255, 255, 255, 0.5), transparent),
+        radial-gradient(1.5px 1.5px at 46% 18%, rgba(255, 200, 140, 0.6), transparent),
+        radial-gradient(1px 1px at 68% 32%, rgba(255, 255, 255, 0.55), transparent),
+        radial-gradient(1.5px 1.5px at 84% 20%, rgba(255, 255, 255, 0.5), transparent),
+        radial-gradient(1px 1px at 78% 82%, rgba(255, 180, 100, 0.6), transparent),
+        radial-gradient(1.5px 1.5px at 18% 84%, rgba(255, 255, 255, 0.45), transparent);
+      pointer-events: none;
+    }
+    .orbital-glow {
+      position: absolute;
+      width: 460px;
+      height: 460px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 107, 0, 0.12), transparent 68%);
+      pointer-events: none;
+    }
+    .orbital-ring-wrap {
+      position: absolute;
+      width: min(560px, 92vw);
+      height: min(560px, 92vw);
+      pointer-events: none;
+    }
+    .orbital-ring {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 140, 66, 0.18);
+      animation: orbitSpin 42s linear infinite;
+    }
+    @keyframes orbitSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .orbit-sphere {
+      position: absolute;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #ffd28a, #ff7a18 55%, #b83b00 100%);
+      box-shadow: 0 0 22px rgba(255, 107, 0, 0.45);
+    }
+    .s1  { width: 58px; height: 58px; top: -29px; left: 38%; }
+    .s2  { width: 32px; height: 32px; top: 8%;   left: 16%; }
+    .s3  { width: 50px; height: 50px; top: 18%;  left: 4%; }
+    .s4  { width: 54px; height: 54px; top: 44%;  left: -27px; }
+    .s5  { width: 46px; height: 46px; top: 66%;  left: 2%; }
+    .s6  { width: 28px; height: 28px; top: 82%;  left: 16%; }
+    .s7  { width: 56px; height: 56px; bottom: -28px; left: 32%; }
+    .s8  { width: 48px; height: 48px; bottom: -16px; right: 26%; }
+    .s9  { width: 54px; height: 54px; top: 72%;  right: 2%; }
+    .s10 { width: 34px; height: 34px; top: 54%;  right: -14px; }
+    .s11 { width: 52px; height: 52px; top: 30%;  right: -24px; }
+    .s12 { width: 58px; height: 58px; top: 10%;  right: 8%; }
+
+    .orbital-content {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      max-width: 560px;
+      padding: 0 16px;
+    }
+    .orbital-kicker {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 2.5px;
+      color: #ffffff;
+    }
+    .orbital-divider {
+      width: 48px;
+      height: 2px;
+      margin: 12px auto 22px;
+      background: linear-gradient(90deg, transparent, #ff6b00, transparent);
+    }
+    .orbital-title {
+      font-size: clamp(26px, 4vw, 40px);
+      font-weight: 900;
+      line-height: 1.2;
+      letter-spacing: 0.6px;
+      background: linear-gradient(180deg, #ffd180 0%, #ff7a18 55%, #ff4500 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin: 0 0 20px;
+    }
+    .orbital-sub {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      line-height: 1.75;
+      color: #f2f2f2;
+      margin: 0;
     }
   `],
 })
