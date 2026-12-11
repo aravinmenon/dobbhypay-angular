@@ -62,6 +62,18 @@ export interface ActivityLog {
   created_at: string;
 }
 
+export interface ManagedUser {
+  id: number;
+  name: string;
+  email: string;
+  role: 'client' | 'company' | 'admin' | 'super_admin';
+  status: string;
+  phone?: string;
+  admin_approved: number;
+  superadmin_approved: number;
+  created_at: string;
+}
+
 export interface Client {
   id: number;
   name: string;
@@ -190,6 +202,27 @@ export class ApiService {
   // ── Activity / Audit Log ──
   getActivityLogs(): Observable<{ success: boolean; logs: ActivityLog[] }> {
     return this.http.get<{ success: boolean; logs: ActivityLog[] }>('/api/activity');
+  }
+
+  // ── Admin & Super Admin ──
+  getAdminUsers(): Observable<{ success: boolean; users: ManagedUser[] }> {
+    return this.http.get<{ success: boolean; users: ManagedUser[] }>('/api/admin/users');
+  }
+
+  adminApproveUser(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>(`/api/admin/users/${id}/admin-approve`, {});
+  }
+
+  superAdminApproveUser(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>(`/api/admin/users/${id}/superadmin-approve`, {});
+  }
+
+  rejectUser(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>(`/api/admin/users/${id}/reject`, {});
+  }
+
+  updateUserRole(id: number, role: string): Observable<{ success: boolean; role: string }> {
+    return this.http.patch<{ success: boolean; role: string }>(`/api/admin/users/${id}/role`, { role });
   }
 
   // ── Offers ──

@@ -11,6 +11,7 @@ const clientRoutes = require('./routes/clients');
 const offerRoutes = require('./routes/offers');
 const upiRoutes = require('./routes/upi');
 const publicRoutes = require('./routes/public');
+const adminRoutes = require('./routes/admin');
 
 const app = express();
 const PORT = Number(process.env.PORT || 5001);
@@ -36,6 +37,7 @@ app.use('/api/invoices', invoiceRoutes);
 app.use('/api/clients', clientRoutes);
 app.use('/api/offers', offerRoutes);
 app.use('/api/upi', upiRoutes);
+app.use('/api/admin', adminRoutes);
 app.use('/api', publicRoutes);
 
 // Serve built Angular frontend in production (Render Web Service)

@@ -2,10 +2,10 @@ import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
-import { ActivityLog, ApiService, Client, Invoice, InvoiceStats, Offer } from '../../services/api.service';
+import { ActivityLog, ApiService, Client, Invoice, InvoiceStats, ManagedUser, Offer } from '../../services/api.service';
 import { CurrencyService } from '../../services/currency.service';
 
-type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'audit' | 'settings';
+type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | 'audit' | 'settings';
 
 @Component({
   selector: 'app-dashboard',
@@ -44,6 +44,11 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'audit' | '
           </a>
 
           <div class="nav-label">SECURITY &amp; ACCOUNT</div>
+          @if (isAdminUser()) {
+            <button type="button" class="nav-item" [class.active]="tab() === 'admin'" (click)="openAdminTab()">
+              <i class="fas fa-user-shield"></i> Admin Panel
+            </button>
+          }
           <button type="button" class="nav-item" [class.active]="tab() === 'audit'" (click)="openAuditTab()">
             <i class="fas fa-shield-halved"></i> Audit Log
           </button>
@@ -289,6 +294,69 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'audit' | '
               } @empty {
                 <p class="muted">No active offers available.</p>
               }
+            </div>
+          </div>
+        }
+
+        <!-- ADMIN & SUPER ADMIN TAB -->
+        @if (tab() === 'admin' && isAdminUser()) {
+          <div class="card">
+            <div class="card-head">
+              <h2>User Approvals &amp; Roles ({{ managedUsers().length }})</h2>
+              <button type="button" class="btn btn-ghost" (click)="loadManagedUsers()">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Admin / Super Admin</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (u of managedUsers(); track u.id) {
+                    <tr>
+                      <td>
+                        <strong>{{ u.name }}</strong>
+                        <div class="muted">{{ u.email }}</div>
+                      </td>
+                      <td>
+                        @if (isSuperAdmin()) {
+                          <select class="filter-select" [ngModel]="u.role" (ngModelChange)="changeUserRole(u.id, $event)">
+                            <option value="client">client</option>
+                            <option value="company">company</option>
+                            <option value="admin">admin</option>
+                            <option value="super_admin">super_admin</option>
+                          </select>
+                        } @else {
+                          <span>{{ u.role }}</span>
+                        }
+                      </td>
+                      <td><span class="status-pill" [class]="u.status === 'active' ? 'paid' : u.status === 'suspended' ? 'overdue' : 'pending'">{{ u.status }}</span></td>
+                      <td class="muted">
+                        Admin: {{ u.admin_approved === 1 ? '✓' : u.admin_approved === -1 ? '✗' : 'Pending' }} ·
+                        Super: {{ u.superadmin_approved === 1 ? '✓' : 'Pending' }}
+                      </td>
+                      <td class="row-actions">
+                        @if (u.admin_approved !== 1) {
+                          <button type="button" class="link-btn" (click)="approveAsAdmin(u.id)">Admin Approve</button>
+                        }
+                        @if (isSuperAdmin() && u.status !== 'active') {
+                          <button type="button" class="link-btn green" (click)="activateAsSuperAdmin(u.id)">Activate</button>
+                        }
+                        @if (u.status !== 'suspended' && u.id !== auth.user()?.id) {
+                          <button type="button" class="link-btn danger" (click)="suspendUser(u.id)">Suspend</button>
+                        }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="5" class="muted">No users found.</td></tr>
+                  }
+                </tbody>
+              </table>
             </div>
           </div>
         }
@@ -656,6 +724,12 @@ export class DashboardComponent implements OnInit {
   readonly clients = signal<Client[]>([]);
   readonly offers = signal<Offer[]>([]);
   readonly auditLogs = signal<ActivityLog[]>([]);
+  readonly managedUsers = signal<ManagedUser[]>([]);
+  readonly isAdminUser = computed(() => {
+    const r = this.auth.user()?.role;
+    return r === 'admin' || r === 'super_admin';
+  });
+  readonly isSuperAdmin = computed(() => this.auth.user()?.role === 'super_admin');
   readonly stats = signal<InvoiceStats>({
     total_invoices: 0,
     paid_revenue: 0,
@@ -733,6 +807,58 @@ export class DashboardComponent implements OnInit {
         }
       },
       error: () => {},
+    });
+  }
+
+  openAdminTab(): void {
+    this.tab.set('admin');
+    this.loadManagedUsers();
+  }
+
+  loadManagedUsers(): void {
+    this.api.getAdminUsers().subscribe({
+      next: (res) => this.managedUsers.set(res?.users ?? []),
+      error: () => this.flash('Failed to load users.'),
+    });
+  }
+
+  approveAsAdmin(id: number): void {
+    this.api.adminApproveUser(id).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'Approved by Admin.');
+        this.loadManagedUsers();
+      },
+      error: () => this.flash('Failed to approve user.'),
+    });
+  }
+
+  activateAsSuperAdmin(id: number): void {
+    this.api.superAdminApproveUser(id).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'Activated by Super Admin.');
+        this.loadManagedUsers();
+      },
+      error: () => this.flash('Failed to activate user.'),
+    });
+  }
+
+  suspendUser(id: number): void {
+    this.api.rejectUser(id).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'User suspended.');
+        this.loadManagedUsers();
+      },
+      error: () => this.flash('Failed to suspend user.'),
+    });
+  }
+
+  changeUserRole(id: number, role: string): void {
+    this.api.updateUserRole(id, role).subscribe({
+      next: () => {
+        this.flash(`Updated user #${id} role to ${role}.`);
+        this.loadManagedUsers();
+      },
+      error: () => this.flash('Failed to update role.'),
     });
   }
 
