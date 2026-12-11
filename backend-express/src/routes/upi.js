@@ -18,12 +18,25 @@ const ADMIN_ROLES = ['admin', 'super_admin'];
 
 const router = express.Router();
 
-// GET /api/upi/gateway-config
-router.get('/gateway-config', (_req, res) => {
-  res.json({
+// GET /api/upi/gateway-config (reads from system_settings first, falls back to env)
+router.get('/gateway-config', async (_req, res) => {
+  let merchantUpiId = process.env.MERCHANT_UPI_ID || '95970720026@okhdfc';
+  let merchantPayeeName = process.env.MERCHANT_PAYEE_NAME || 'DobbyPay';
+  try {
+    const [rows] = await pool.query(
+      "SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('merchant_upi_id', 'merchant_payee_name')"
+    );
+    for (const r of rows) {
+      if (r.setting_key === 'merchant_upi_id' && r.setting_value) merchantUpiId = r.setting_value;
+      if (r.setting_key === 'merchant_payee_name' && r.setting_value) merchantPayeeName = r.setting_value;
+    }
+  } catch {
+    // Fallback to env defaults if table unavailable
+  }
+  return res.json({
     status: 'success',
-    merchant_upi_id: process.env.MERCHANT_UPI_ID || '95970720026@okhdfc',
-    merchant_payee_name: process.env.MERCHANT_PAYEE_NAME || 'DobbyPay',
+    merchant_upi_id: merchantUpiId,
+    merchant_payee_name: merchantPayeeName,
   });
 });
 

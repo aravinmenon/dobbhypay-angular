@@ -58,8 +58,8 @@ import { ApiService } from '../../services/api.service';
             </form>
           </div>
 
-          <a routerLink="/upi-pay" class="back-link">
-            <i class="fas fa-arrow-left"></i> Back to DobbyPay UPI
+          <a routerLink="/dashboard" class="back-link">
+            <i class="fas fa-arrow-left"></i> Back to Dashboard
           </a>
         </div>
       </div>

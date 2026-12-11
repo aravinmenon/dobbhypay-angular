@@ -416,6 +416,16 @@ export class ApiService {
     return this.http.get<AdminTransactionsResult>('/api/admin/transactions', { params: { limit } });
   }
 
+  updateAdminGatewayConfig(payload: {
+    merchant_upi_id: string;
+    merchant_payee_name: string;
+  }): Observable<{ success: boolean; merchant_upi_id: string; merchant_payee_name: string; message: string }> {
+    return this.http.put<{ success: boolean; merchant_upi_id: string; merchant_payee_name: string; message: string }>(
+      '/api/admin/gateway-config',
+      payload
+    );
+  }
+
   // ── Admin Bank Account Check (IFSC + ledger balance) ──
   checkBankAccount(payload: { account_number: string; ifsc_code: string }): Observable<BankCheckResult> {
     return this.http.post<BankCheckResult>('/api/admin/check-bank-account', payload);

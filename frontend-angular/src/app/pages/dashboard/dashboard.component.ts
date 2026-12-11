@@ -47,9 +47,11 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
           </button>
 
           <div class="nav-label">PAYMENTS</div>
-          <a routerLink="/upi-pay" class="nav-item">
-            <i class="fas fa-qrcode"></i> DobbyPay UPI
-          </a>
+          @if (isAdminUser()) {
+            <button type="button" class="nav-item" [class.active]="tab() === 'admin'" (click)="openAdminTab()">
+              <i class="fas fa-qrcode"></i> DobbyPay UPI
+            </button>
+          }
           <a routerLink="/upi-checkout" class="nav-item">
             <i class="fas fa-bolt"></i> UPI Checkout
           </a>
@@ -428,6 +430,26 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <!-- MERCHANT UPI CHECKOUT SETTINGS (Admin editable) -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-head">
+              <h2>Merchant UPI Checkout ID</h2>
+            </div>
+            <form (ngSubmit)="saveMerchantConfig()" class="two-col">
+              <div>
+                <label>Merchant UPI ID *</label>
+                <input type="text" name="mUpi" [(ngModel)]="merchantConfig.merchant_upi_id" placeholder="yourname&#64;okhdfc" required />
+              </div>
+              <div>
+                <label>Payee Display Name *</label>
+                <input type="text" name="mName" [(ngModel)]="merchantConfig.merchant_payee_name" placeholder="DobbyPay" required />
+              </div>
+              <div style="grid-column: 1 / -1;">
+                <button type="submit" class="btn btn-primary">Save Merchant UPI</button>
+              </div>
+            </form>
           </div>
 
           <!-- BANK ACCOUNT CHECK (IFSC verify + DobbyPay ledger balance) -->
@@ -1029,6 +1051,7 @@ export class DashboardComponent implements OnInit {
   upiValidateQuery = '';
 
   bankCheck = { account_number: '', ifsc_code: '' };
+  merchantConfig = { merchant_upi_id: '', merchant_payee_name: 'DobbyPay' };
   readonly bankCheckLoading = signal(false);
   readonly bankCheckResult = signal<BankCheckResult | null>(null);
   readonly adminTxn = signal<AdminTransactionsResult | null>(null);
@@ -1109,6 +1132,24 @@ export class DashboardComponent implements OnInit {
     });
     this.loadUpiAccounts();
     this.loadAdminTransactions();
+    this.loadMerchantConfig();
+  }
+
+  loadMerchantConfig(): void {
+    this.api.getPaymentGatewayConfig().subscribe({
+      next: (res) => {
+        if (res?.merchant_upi_id) this.merchantConfig.merchant_upi_id = res.merchant_upi_id;
+        if (res?.merchant_payee_name) this.merchantConfig.merchant_payee_name = res.merchant_payee_name;
+      },
+      error: () => {},
+    });
+  }
+
+  saveMerchantConfig(): void {
+    this.api.updateAdminGatewayConfig(this.merchantConfig).subscribe({
+      next: (res) => this.flash(res?.message || 'Merchant UPI updated.'),
+      error: (err) => this.flash(err?.error?.error || 'Failed to update Merchant UPI.'),
+    });
   }
 
   loadUpiAccounts(): void {

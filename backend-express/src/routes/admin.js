@@ -179,6 +179,42 @@ router.get('/transactions', requireAuth, requireRole('admin', 'super_admin'), as
   }
 });
 
+// PUT /api/admin/gateway-config (admin & super_admin: change Merchant UPI ID & Payee Name)
+router.put('/gateway-config', requireAuth, requireRole('admin', 'super_admin'), async (req, res) => {
+  const upiId = String(req.body?.merchant_upi_id || '').trim().toLowerCase();
+  const payeeName = String(req.body?.merchant_payee_name || 'DobbyPay').trim();
+
+  if (!/^[a-z0-9._-]{2,}@[a-z0-9]{2,}$/.test(upiId)) {
+    return res.status(400).json({ error: 'Enter a valid UPI ID (e.g. yourname@okhdfc).' });
+  }
+  if (!payeeName) {
+    return res.status(400).json({ error: 'Payee name is required.' });
+  }
+
+  try {
+    await pool.query(
+      `INSERT INTO system_settings (setting_key, setting_value, category)
+       VALUES ('merchant_upi_id', ?, 'payments'), ('merchant_payee_name', ?, 'payments')
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+      [upiId, payeeName]
+    );
+    await logActivity({
+      userId: req.user.id,
+      action: `admin.update_merchant_upi:${upiId}`,
+      entityType: 'system_settings',
+      req,
+    });
+    return res.json({
+      success: true,
+      merchant_upi_id: upiId,
+      merchant_payee_name: payeeName,
+      message: `Merchant UPI updated to ${upiId} (${payeeName}).`,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // POST /api/admin/check-bank-account (admin & super_admin)
 // Verifies the IFSC branch via the public IFSC directory and looks up the
 // DobbyPay ledger balance for a registered UPI account. It does NOT fetch the
