@@ -2,10 +2,10 @@ import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
-import { ApiService, Client, Invoice, Offer } from '../../services/api.service';
+import { ActivityLog, ApiService, Client, Invoice, InvoiceStats, Offer } from '../../services/api.service';
 import { CurrencyService } from '../../services/currency.service';
 
-type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
+type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'audit' | 'settings';
 
 @Component({
   selector: 'app-dashboard',
@@ -43,7 +43,10 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
             <i class="fas fa-bolt"></i> UPI Checkout
           </a>
 
-          <div class="nav-label">ACCOUNT</div>
+          <div class="nav-label">SECURITY &amp; ACCOUNT</div>
+          <button type="button" class="nav-item" [class.active]="tab() === 'audit'" (click)="openAuditTab()">
+            <i class="fas fa-shield-halved"></i> Audit Log
+          </button>
           <button type="button" class="nav-item" [class.active]="tab() === 'settings'" (click)="tab.set('settings')">
             <i class="fas fa-gear"></i> Settings
           </button>
@@ -61,6 +64,9 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
             <p class="muted">{{ auth.user()?.email }} • Role: {{ auth.user()?.role || 'company' }}</p>
           </div>
           <div class="topbar-actions">
+            <button type="button" class="btn btn-ghost" (click)="exportInvoices()">
+              <i class="fas fa-download"></i> Export CSV
+            </button>
             <button type="button" class="btn btn-primary" (click)="showInvoiceModal.set(true)">
               <i class="fas fa-plus"></i> New Invoice
             </button>
@@ -76,21 +82,46 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
           <div class="kpi-grid">
             <div class="kpi-card">
               <small>Total Invoices</small>
-              <strong>{{ invoices().length }}</strong>
+              <strong>{{ stats().total_invoices || invoices().length }}</strong>
             </div>
             <div class="kpi-card">
               <small>Paid Revenue</small>
-              <strong class="green">{{ currencyService.formatInr(paidTotal()) }}</strong>
+              <strong class="green">{{ currencyService.formatInr(stats().paid_revenue || paidTotal()) }}</strong>
             </div>
             <div class="kpi-card">
               <small>Pending Amount</small>
-              <strong class="orange">{{ currencyService.formatInr(pendingTotal()) }}</strong>
+              <strong class="orange">{{ currencyService.formatInr(stats().pending_amount || pendingTotal()) }}</strong>
+            </div>
+            <div class="kpi-card">
+              <small>Overdue Invoices</small>
+              <strong class="red">{{ stats().overdue_count }}</strong>
             </div>
             <div class="kpi-card">
               <small>Active Clients</small>
               <strong>{{ clients().length }}</strong>
             </div>
           </div>
+
+          <!-- Monthly Revenue Chart -->
+          @if (stats().monthly.length > 0) {
+            <div class="card chart-card">
+              <div class="card-head">
+                <h2>Monthly Revenue (Last 6 Months)</h2>
+                <span class="muted">Paid vs Pending</span>
+              </div>
+              <div class="bar-chart">
+                @for (m of stats().monthly; track m.month) {
+                  <div class="bar-col">
+                    <div class="bar-track">
+                      <div class="bar-fill paid" [style.height.%]="barHeight(m.paid)" [title]="'Paid: ' + m.paid"></div>
+                      <div class="bar-fill pending" [style.height.%]="barHeight(m.pending)" [title]="'Pending: ' + m.pending"></div>
+                    </div>
+                    <small>{{ m.month }}</small>
+                  </div>
+                }
+              </div>
+            </div>
+          }
 
           <div class="card">
             <div class="card-head">
@@ -131,7 +162,24 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
           <div class="card">
             <div class="card-head">
               <h2>All Invoices ({{ invoices().length }})</h2>
-              <button type="button" class="btn btn-primary" (click)="showInvoiceModal.set(true)">+ Create Invoice</button>
+              <div class="filter-bar">
+                <input
+                  type="search"
+                  class="filter-input"
+                  placeholder="Search invoice # or client..."
+                  [(ngModel)]="invoiceSearch"
+                  (ngModelChange)="loadInvoices()"
+                />
+                <select class="filter-select" [(ngModel)]="invoiceStatus" (ngModelChange)="loadInvoices()">
+                  <option value="">All Statuses</option>
+                  <option value="draft">Draft</option>
+                  <option value="sent">Sent</option>
+                  <option value="paid">Paid</option>
+                  <option value="overdue">Overdue</option>
+                </select>
+                <button type="button" class="btn btn-ghost" (click)="exportInvoices()">CSV</button>
+                <button type="button" class="btn btn-primary" (click)="showInvoiceModal.set(true)">+ Create</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
@@ -151,16 +199,20 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
                       <td><strong>{{ inv.invoice_number }}</strong></td>
                       <td>{{ inv.client_name || '-' }}</td>
                       <td>{{ inv.due_date || '-' }}</td>
-                      <td>{{ currencyService.formatInr(inv.total) }}</td>
+                      <td>{{ currencyService.formatInr(inv.total) }} <small class="muted">{{ inv.currency || 'INR' }}</small></td>
                       <td><span class="status-pill" [class]="inv.status">{{ inv.status }}</span></td>
                       <td class="row-actions">
                         <a [routerLink]="['/invoice', inv.id]" class="link-orange">Open</a>
-                        <button type="button" class="link-btn" (click)="sendInvoiceEmail(inv.id)">Send</button>
+                        @if (inv.status !== 'paid') {
+                          <button type="button" class="link-btn" (click)="sendInvoiceEmail(inv.id)">Send</button>
+                          <button type="button" class="link-btn" (click)="remindInvoice(inv.id)">Remind</button>
+                          <button type="button" class="link-btn green" (click)="markInvoicePaid(inv.id)">Mark Paid</button>
+                        }
                         <button type="button" class="link-btn danger" (click)="deleteInvoice(inv.id)">Delete</button>
                       </td>
                     </tr>
                   } @empty {
-                    <tr><td colspan="6" class="muted">No invoices found.</td></tr>
+                    <tr><td colspan="6" class="muted">No invoices match your filter.</td></tr>
                   }
                 </tbody>
               </table>
@@ -173,7 +225,17 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
           <div class="card">
             <div class="card-head">
               <h2>Clients ({{ clients().length }})</h2>
-              <button type="button" class="btn btn-primary" (click)="showClientModal.set(true)">+ Add Client</button>
+              <div class="filter-bar">
+                <input
+                  type="search"
+                  class="filter-input"
+                  placeholder="Search clients..."
+                  [(ngModel)]="clientSearch"
+                  (ngModelChange)="loadClients()"
+                />
+                <button type="button" class="btn btn-ghost" (click)="exportClients()">CSV</button>
+                <button type="button" class="btn btn-primary" (click)="showClientModal.set(true)">+ Add Client</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table>
@@ -200,7 +262,7 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
                       </td>
                     </tr>
                   } @empty {
-                    <tr><td colspan="6" class="muted">No clients added yet.</td></tr>
+                    <tr><td colspan="6" class="muted">No clients found.</td></tr>
                   }
                 </tbody>
               </table>
@@ -227,6 +289,40 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
               } @empty {
                 <p class="muted">No active offers available.</p>
               }
+            </div>
+          </div>
+        }
+
+        <!-- AUDIT LOG TAB -->
+        @if (tab() === 'audit') {
+          <div class="card">
+            <div class="card-head">
+              <h2>Security Audit Log</h2>
+              <button type="button" class="btn btn-ghost" (click)="loadAuditLogs()">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Action</th>
+                    <th>Entity</th>
+                    <th>IP Address</th>
+                    <th>Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (log of auditLogs(); track log.id) {
+                    <tr>
+                      <td><strong>{{ log.action }}</strong></td>
+                      <td>{{ log.entity_type || '-' }} {{ log.entity_id ? '#' + log.entity_id : '' }}</td>
+                      <td class="muted">{{ log.ip_address || '-' }}</td>
+                      <td class="muted">{{ log.created_at }}</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="4" class="muted">No activity recorded yet.</td></tr>
+                  }
+                </tbody>
+              </table>
             </div>
           </div>
         }
@@ -285,12 +381,33 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
             </select>
             <label>Item Description *</label>
             <input type="text" name="desc" [(ngModel)]="newInvoice.description" placeholder="SaaS Subscription / Consulting" required />
-            <label>Amount (INR) *</label>
-            <input type="number" name="amount" [(ngModel)]="newInvoice.unit_price" min="1" required />
-            <label>Tax Rate (%)</label>
-            <input type="number" name="tax" [(ngModel)]="newInvoice.tax_rate" min="0" max="28" />
-            <label>Due Date</label>
-            <input type="date" name="due" [(ngModel)]="newInvoice.due_date" />
+            <div class="two-col">
+              <div>
+                <label>Amount *</label>
+                <input type="number" name="amount" [(ngModel)]="newInvoice.unit_price" min="1" required />
+              </div>
+              <div>
+                <label>Currency</label>
+                <select name="currency" [(ngModel)]="newInvoice.currency">
+                  <option value="INR">INR (₹)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="AED">AED</option>
+                  <option value="SGD">SGD</option>
+                </select>
+              </div>
+            </div>
+            <div class="two-col">
+              <div>
+                <label>Tax Rate (%)</label>
+                <input type="number" name="tax" [(ngModel)]="newInvoice.tax_rate" min="0" max="28" />
+              </div>
+              <div>
+                <label>Due Date</label>
+                <input type="date" name="due" [(ngModel)]="newInvoice.due_date" />
+              </div>
+            </div>
             <div class="modal-actions">
               <button type="button" class="btn btn-ghost" (click)="showInvoiceModal.set(false)">Cancel</button>
               <button type="submit" class="btn btn-primary">Create Invoice</button>
@@ -369,8 +486,9 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
       align-items: center;
       flex-wrap: wrap;
       gap: 14px;
-      margin-bottom: 28px;
+      margin-bottom: 24px;
     }
+    .topbar-actions { display: flex; gap: 10px; flex-wrap: wrap; }
     .dash-topbar h1 { font-size: 26px; }
     .muted { color: #888; font-size: 13px; }
     .notice {
@@ -384,25 +502,27 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 18px;
-      margin-bottom: 28px;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
     }
     .kpi-card {
       background: #141414;
       border: 1px solid rgba(255, 255, 255, 0.07);
       border-radius: 14px;
-      padding: 20px;
+      padding: 18px;
     }
     .kpi-card small { display: block; color: #888; font-size: 12px; margin-bottom: 6px; }
-    .kpi-card strong { font-size: 26px; }
+    .kpi-card strong { font-size: 24px; }
     .kpi-card strong.green { color: #22c55e; }
     .kpi-card strong.orange { color: var(--primary); }
+    .kpi-card strong.red { color: #ef4444; }
     .card {
       background: #141414;
       border: 1px solid rgba(255, 255, 255, 0.07);
       border-radius: 16px;
       padding: 24px;
+      margin-bottom: 20px;
     }
     .card-head {
       display: flex;
@@ -412,6 +532,35 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
       gap: 12px;
       flex-wrap: wrap;
     }
+    .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .filter-input, .filter-select {
+      background: #0a0a0a;
+      border: 1px solid #2a2a2a;
+      border-radius: 9px;
+      padding: 8px 12px;
+      color: #fff;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    .bar-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 16px;
+      height: 150px;
+      padding-top: 10px;
+    }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; }
+    .bar-track {
+      flex: 1;
+      width: 100%;
+      max-width: 44px;
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+    }
+    .bar-fill { flex: 1; border-radius: 5px 5px 0 0; min-height: 4px; }
+    .bar-fill.paid { background: #22c55e; }
+    .bar-fill.pending { background: var(--primary); opacity: 0.75; }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; }
     th, td {
@@ -433,10 +582,11 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
     .status-pill.paid { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
     .status-pill.sent, .status-pill.pending { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
     .status-pill.overdue { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
-    .row-actions { display: flex; gap: 12px; align-items: center; }
+    .row-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     .link-orange { color: var(--primary); font-weight: 600; }
     .link-btn { background: none; border: none; color: #aaa; cursor: pointer; font-size: 13px; font-weight: 600; }
     .link-btn:hover { color: #fff; }
+    .link-btn.green { color: #4ade80; }
     .link-btn.danger:hover { color: #f87171; }
     .offers-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
     .offer-tile {
@@ -491,6 +641,7 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'settings';
       margin-bottom: 14px;
       font-family: inherit;
     }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
   `],
 })
@@ -504,15 +655,28 @@ export class DashboardComponent implements OnInit {
   readonly invoices = signal<Invoice[]>([]);
   readonly clients = signal<Client[]>([]);
   readonly offers = signal<Offer[]>([]);
+  readonly auditLogs = signal<ActivityLog[]>([]);
+  readonly stats = signal<InvoiceStats>({
+    total_invoices: 0,
+    paid_revenue: 0,
+    pending_amount: 0,
+    overdue_count: 0,
+    monthly: [],
+  });
   readonly notice = signal('');
   readonly showClientModal = signal(false);
   readonly showInvoiceModal = signal(false);
+
+  invoiceSearch = '';
+  invoiceStatus = '';
+  clientSearch = '';
 
   newClient = { name: '', email: '', phone: '', gst_number: '', city: '' };
   newInvoice = {
     client_id: 0,
     description: '',
     unit_price: 5000,
+    currency: 'INR',
     tax_rate: 18,
     due_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
   };
@@ -535,11 +699,32 @@ export class DashboardComponent implements OnInit {
   }
 
   refreshData(): void {
-    this.api.getInvoices().subscribe({
-      next: (res) => this.invoices.set(res?.invoices ?? []),
+    this.loadInvoices();
+    this.loadClients();
+    this.api.getInvoiceStats().subscribe({
+      next: (s) => this.stats.set(s),
       error: () => {},
     });
-    this.api.getClients().subscribe({
+    this.api.getOffers().subscribe({
+      next: (res) => this.offers.set(Array.isArray(res) ? res : []),
+      error: () => {},
+    });
+  }
+
+  loadInvoices(): void {
+    this.api
+      .getInvoices(1, {
+        status: this.invoiceStatus || undefined,
+        q: this.invoiceSearch.trim() || undefined,
+      })
+      .subscribe({
+        next: (res) => this.invoices.set(res?.invoices ?? []),
+        error: () => {},
+      });
+  }
+
+  loadClients(): void {
+    this.api.getClients(this.clientSearch.trim()).subscribe({
       next: (res) => {
         const list = Array.isArray(res) ? res : [];
         this.clients.set(list);
@@ -549,10 +734,26 @@ export class DashboardComponent implements OnInit {
       },
       error: () => {},
     });
-    this.api.getOffers().subscribe({
-      next: (res) => this.offers.set(Array.isArray(res) ? res : []),
+  }
+
+  openAuditTab(): void {
+    this.tab.set('audit');
+    this.loadAuditLogs();
+  }
+
+  loadAuditLogs(): void {
+    this.api.getActivityLogs().subscribe({
+      next: (res) => this.auditLogs.set(res?.logs ?? []),
       error: () => {},
     });
+  }
+
+  barHeight(val: number): number {
+    const max = Math.max(
+      1,
+      ...this.stats().monthly.flatMap((m) => [m.paid, m.pending])
+    );
+    return Math.max(5, Math.round((val / max) * 100));
   }
 
   createClient(): void {
@@ -582,6 +783,7 @@ export class DashboardComponent implements OnInit {
     const payload = {
       client_id: Number(this.newInvoice.client_id),
       due_date: this.newInvoice.due_date,
+      currency: this.newInvoice.currency,
       tax_rate: taxRate,
       items: [
         {
@@ -605,8 +807,28 @@ export class DashboardComponent implements OnInit {
 
   sendInvoiceEmail(id: number): void {
     this.api.sendInvoice(id).subscribe({
-      next: () => this.flash(`Invoice #${id} sent to client via email.`),
-      error: () => this.flash('Failed to send invoice email.'),
+      next: (res) => {
+        this.flash(res?.message || `Invoice #${id} marked as sent.`);
+        this.refreshData();
+      },
+      error: () => this.flash('Failed to send invoice.'),
+    });
+  }
+
+  remindInvoice(id: number): void {
+    this.api.remindInvoice(id).subscribe({
+      next: (res) => this.flash(res?.message || `Payment reminder sent for invoice #${id}.`),
+      error: () => this.flash('Failed to send reminder.'),
+    });
+  }
+
+  markInvoicePaid(id: number): void {
+    this.api.updateInvoiceStatus(id, 'paid').subscribe({
+      next: () => {
+        this.flash(`Invoice #${id} marked as PAID.`);
+        this.refreshData();
+      },
+      error: () => this.flash('Failed to update invoice status.'),
     });
   }
 
@@ -619,9 +841,32 @@ export class DashboardComponent implements OnInit {
     });
   }
 
+  exportInvoices(): void {
+    this.api.exportInvoicesCsv().subscribe({
+      next: (blob) => this.downloadBlob(blob, 'dobbypay-invoices.csv'),
+      error: () => this.flash('Failed to export invoices CSV.'),
+    });
+  }
+
+  exportClients(): void {
+    this.api.exportClientsCsv().subscribe({
+      next: (blob) => this.downloadBlob(blob, 'dobbypay-clients.csv'),
+      error: () => this.flash('Failed to export clients CSV.'),
+    });
+  }
+
   logout(): void {
     this.auth.logout();
     this.router.navigate(['/login']);
+  }
+
+  private downloadBlob(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   private flash(msg: string): void {

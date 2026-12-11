@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
+const { logActivity } = require('../utils/activity');
 
 const router = express.Router();
 
@@ -81,13 +82,37 @@ router.post('/transfer', async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, 'SUCCESS', ?)`,
       [sender_upi_id, receiver_upi_id, sender.account_holder, receiver ? receiver.account_holder : 'External Payee', amt, txnRef, note]
     );
+
+    // Auto-reconcile invoice if note contains an invoice number (e.g. INV-2026-12345)
+    let matchedInvoice = null;
+    const invMatch = String(note || '').match(/INV-\d{4}-\d+/i);
+    if (invMatch) {
+      const invNum = invMatch[0].toUpperCase();
+      const [invRows] = await conn.query(
+        "SELECT id, invoice_number, total FROM invoices WHERE invoice_number = ? AND status != 'paid' LIMIT 1",
+        [invNum]
+      );
+      if (invRows[0] && amt >= Number(invRows[0].total)) {
+        await conn.query("UPDATE invoices SET status = 'paid', paid_at = NOW() WHERE id = ?", [invRows[0].id]);
+        matchedInvoice = invRows[0].invoice_number;
+      }
+    }
+
     await conn.commit();
+    await logActivity({
+      action: matchedInvoice ? `upi.transfer.paid:${matchedInvoice}` : `upi.transfer:${txnRef}`,
+      entityType: 'upi_transfer',
+      req,
+    });
 
     return res.json({
       success: true,
-      message: `Payment Successful! ₹${amt.toFixed(2)} sent to ${receiver_upi_id}`,
+      message: matchedInvoice
+        ? `Payment Successful! ₹${amt.toFixed(2)} sent and Invoice ${matchedInvoice} marked PAID.`
+        : `Payment Successful! ₹${amt.toFixed(2)} sent to ${receiver_upi_id}`,
       txn_ref: txnRef,
       new_balance: Number(sender.balance) - amt,
+      matched_invoice: matchedInvoice,
     });
   } catch (err) {
     await conn.rollback();

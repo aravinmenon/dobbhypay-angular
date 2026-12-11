@@ -1,11 +1,12 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { ApiService, ChatMessage } from '../../services/api.service';
 
 @Component({
   selector: 'app-chat-widget',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     @if (enabled()) {
       <div class="chat-launcher">
@@ -34,6 +35,11 @@ import { ApiService, ChatMessage } from '../../services/api.service';
                 <div class="chat-msg bot">
                   <div class="bubble typing">Typing...</div>
                 </div>
+              }
+              @if (showHandoff()) {
+                <a routerLink="/contact" class="handoff-link" (click)="open.set(false)">
+                  <i class="fas fa-headset"></i> Talk to Human Support →
+                </a>
               }
             </div>
 
@@ -84,9 +90,7 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       justify-content: center;
       transition: transform 0.2s;
     }
-    .chat-fab:hover {
-      transform: scale(1.06);
-    }
+    .chat-fab:hover { transform: scale(1.06); }
     .chat-window {
       width: 340px;
       max-width: calc(100vw - 32px);
@@ -107,11 +111,7 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       justify-content: space-between;
       align-items: center;
     }
-    .chat-title {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    .chat-title { display: flex; align-items: center; gap: 10px; }
     .chat-avatar {
       width: 34px;
       height: 34px;
@@ -121,21 +121,9 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       align-items: center;
       justify-content: center;
     }
-    .chat-title strong {
-      display: block;
-      font-size: 14px;
-    }
-    .chat-title small {
-      font-size: 11px;
-      opacity: 0.9;
-    }
-    .chat-close {
-      background: none;
-      border: none;
-      color: #fff;
-      cursor: pointer;
-      font-size: 16px;
-    }
+    .chat-title strong { display: block; font-size: 14px; }
+    .chat-title small { font-size: 11px; opacity: 0.9; }
+    .chat-close { background: none; border: none; color: #fff; cursor: pointer; font-size: 16px; }
     .chat-body {
       flex: 1;
       padding: 14px;
@@ -145,15 +133,9 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       gap: 10px;
       background: #0a0a0a;
     }
-    .chat-msg {
-      display: flex;
-    }
-    .chat-msg.user {
-      justify-content: flex-end;
-    }
-    .chat-msg.bot {
-      justify-content: flex-start;
-    }
+    .chat-msg { display: flex; }
+    .chat-msg.user { justify-content: flex-end; }
+    .chat-msg.bot { justify-content: flex-start; }
     .bubble {
       max-width: 82%;
       padding: 10px 14px;
@@ -174,6 +156,19 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       border: 1px solid #2a2a2a;
       border-bottom-left-radius: 4px;
     }
+    .handoff-link {
+      align-self: flex-start;
+      background: rgba(255, 107, 0, 0.15);
+      border: 1px solid rgba(255, 107, 0, 0.4);
+      color: #FF6B00;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
     .chat-input-bar {
       display: flex;
       gap: 8px;
@@ -191,10 +186,7 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       font-size: 13px;
       font-family: inherit;
     }
-    .chat-input-bar input:focus {
-      outline: none;
-      border-color: #FF6B00;
-    }
+    .chat-input-bar input:focus { outline: none; border-color: #FF6B00; }
     .chat-input-bar button {
       width: 40px;
       border-radius: 10px;
@@ -204,18 +196,17 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       cursor: pointer;
       font-size: 14px;
     }
-    .chat-input-bar button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
+    .chat-input-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
   `],
 })
 export class ChatWidgetComponent implements OnInit {
   private readonly api = inject(ApiService);
+  private readonly sessionId = this.getOrCreateSessionId();
 
   readonly enabled = signal(true);
   readonly open = signal(false);
   readonly sending = signal(false);
+  readonly showHandoff = signal(false);
   readonly messages = signal<ChatMessage[]>([
     { sender: 'bot', message: 'Hi there! I am the DobbyPay Support Bot. How can I help you today?' },
   ]);
@@ -233,9 +224,7 @@ export class ChatWidgetComponent implements OnInit {
           }
         }
       },
-      error: () => {
-        // Keep widget enabled with default greeting if backend is offline
-      },
+      error: () => {},
     });
   }
 
@@ -244,7 +233,7 @@ export class ChatWidgetComponent implements OnInit {
     this.open.set(nextState);
     if (nextState && !this.historyLoaded) {
       this.historyLoaded = true;
-      this.api.loadChatHistory().subscribe({
+      this.api.loadChatHistory(this.sessionId).subscribe({
         next: (res) => {
           if (res?.success && Array.isArray(res.messages) && res.messages.length > 0) {
             this.messages.set(res.messages);
@@ -263,9 +252,10 @@ export class ChatWidgetComponent implements OnInit {
     this.draft = '';
     this.sending.set(true);
 
-    this.api.sendChatMessage(text).subscribe({
+    this.api.sendChatMessage(text, this.sessionId).subscribe({
       next: (res) => {
         const reply = res?.reply || res?.message || this.getLocalReply(text);
+        if (res?.handoff) this.showHandoff.set(true);
         this.messages.update((list) => [...list, { sender: 'bot', message: reply }]);
         this.sending.set(false);
       },
@@ -279,9 +269,19 @@ export class ChatWidgetComponent implements OnInit {
     });
   }
 
+  private getOrCreateSessionId(): string {
+    const key = 'dobbhypay_chat_session';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = 'sess_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem(key, id);
+    }
+    return id;
+  }
+
   private getLocalReply(msg: string): string {
     const m = msg.toLowerCase().trim();
-    const rules: Array<{ kw: string[]; reply: string }> = [
+    const rules: Array<{ kw: string[]; reply: string; handoff?: boolean }> = [
       {
         kw: ['hello', 'hi', 'hey', 'good morning', 'good afternoon', 'good evening', 'howdy', 'hola'],
         reply:
@@ -298,34 +298,28 @@ export class ChatWidgetComponent implements OnInit {
           'With DobbyPay UPI (/upi-pay), you can link bank accounts, set a 4-digit UPI PIN, send instant account-to-account transfers, and accept GPay/PhonePe/Paytm via QR Checkout (/upi-checkout).',
       },
       {
-        kw: ['invoice', 'invoices', 'bill', 'billing', 'gst'],
+        kw: ['invoice', 'invoices', 'bill', 'billing', 'gst', 'pdf', 'csv'],
         reply:
-          'You can create GST-compliant invoices with CGST/SGST/IGST from your Dashboard (/dashboard) or preview a sample invoice at /invoice/1.',
+          'You can create multi-currency GST invoices from your Dashboard (/dashboard), export to CSV, send reminders, or save any invoice as PDF.',
       },
       {
         kw: ['offer', 'offers', 'discount', 'coupon', 'promo', 'launch50'],
         reply: 'Use promo code LAUNCH50 for 50% OFF! You can test any coupon code in the Offers section on the home page.',
       },
       {
-        kw: ['trial', 'free'],
-        reply: 'Yes! You can start a free trial with no credit card required. Click "Start Free Trial" to register.',
-      },
-      {
         kw: ['human', 'agent', 'support', 'contact', 'email'],
         reply: 'You can reach our human support team via the Contact Us page (/contact) or email support@dobbhypay.com.',
-      },
-      {
-        kw: ['thank', 'thanks', 'awesome', 'great'],
-        reply: "You're welcome! Let me know if there is anything else I can help you with.",
+        handoff: true,
       },
     ];
 
     for (const rule of rules) {
       if (rule.kw.some((k) => m.includes(k))) {
+        if (rule.handoff) this.showHandoff.set(true);
         return rule.reply;
       }
     }
 
-    return "I can help with invoices, UPI payments, pricing plans, promo codes (like LAUNCH50), and account setup. What would you like to know?";
+    return 'I can help with invoices, UPI payments, CSV exports, pricing plans, and promo codes (LAUNCH50). What would you like to know?';
   }
 }

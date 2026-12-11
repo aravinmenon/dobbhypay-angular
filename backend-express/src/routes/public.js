@@ -1,5 +1,6 @@
 const express = require('express');
 const pool = require('../db');
+const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -9,32 +10,41 @@ function getAutoReply(msg) {
     {
       kw: ['hello', 'hi', 'hey', 'good morning', 'good afternoon', 'good evening', 'howdy', 'hola'],
       reply: "Hi there! Great to hear from you. I'm the DobbyPay Support Bot. Ask me anything about invoices, UPI payments, pricing, or your account!",
+      handoff: false,
     },
     {
       kw: ['price', 'pricing', 'cost', 'plan', 'plans', 'subscription'],
       reply: 'Plans: Starter ($19/mo), Growth ($49/mo), Enterprise ($129/mo). Switch to Annual billing to save 20%!',
+      handoff: false,
     },
     {
       kw: ['upi', 'qr', 'gpay', 'phonepe', 'paytm', 'transfer'],
-      reply: 'Use DobbyPay UPI (/upi-pay) to link bank accounts, set a UPI PIN, and transfer money instantly or pay via QR (/upi-checkout).',
+      reply: 'Use DobbyPay UPI (/upi-pay) to link bank accounts, set a UPI PIN, and transfer money instantly or pay via QR (/upi-checkout). Include an invoice number in the note to auto-mark it Paid!',
+      handoff: false,
     },
     {
-      kw: ['invoice', 'invoices', 'bill', 'billing', 'gst'],
-      reply: 'Create and manage GST-compliant invoices from your Dashboard (/dashboard) or preview a sample invoice at /invoice/1.',
+      kw: ['invoice', 'invoices', 'bill', 'billing', 'gst', 'pdf', 'csv'],
+      reply: 'Create and manage multi-currency GST invoices from your Dashboard (/dashboard), export to CSV, send reminders, or print/save any invoice as PDF.',
+      handoff: false,
     },
     {
       kw: ['offer', 'coupon', 'discount', 'promo', 'launch50'],
       reply: 'Use promo code LAUNCH50 for 50% OFF! Validate it anytime in the Offers section.',
+      handoff: false,
     },
     {
-      kw: ['human', 'agent', 'support', 'contact'],
-      reply: 'Reach our support team via Contact Us (/contact) or email support@dobbhypay.com.',
+      kw: ['human', 'agent', 'support', 'contact', 'help', 'complaint', 'refund'],
+      reply: 'I can connect you with our human support team right away. Click "Talk to Human" below or visit /contact — we respond within 24 hours.',
+      handoff: true,
     },
   ];
   for (const r of rules) {
-    if (r.kw.some((k) => m.includes(k))) return r.reply;
+    if (r.kw.some((k) => m.includes(k))) return { reply: r.reply, handoff: r.handoff };
   }
-  return 'I can help with invoices, UPI payments, pricing plans, promo codes (LAUNCH50), and account setup. What would you like to know?';
+  return {
+    reply: 'I can help with invoices, UPI payments, CSV exports, pricing plans, and promo codes (LAUNCH50). Need a human agent? Click "Talk to Human" below.',
+    handoff: false,
+  };
 }
 
 // POST /api/contact
@@ -49,7 +59,7 @@ router.post('/contact', async (req, res) => {
       [name, email, phone, subject, message]
     );
   } catch {
-    // Allow graceful response even if MySQL is offline in dev
+    // Allow graceful response even if table is missing or MySQL is offline in dev
   }
   return res.json({
     success: true,
@@ -69,7 +79,7 @@ router.post('/quotes', async (req, res) => {
       [name, email, phone, service_type, budget, currency, details]
     );
   } catch {
-    // Allow graceful response even if MySQL is offline in dev
+    // Allow graceful response even if table is missing or MySQL is offline in dev
   }
   return res.json({
     success: true,
@@ -77,23 +87,64 @@ router.post('/quotes', async (req, res) => {
   });
 });
 
-// POST /api/chat
+// GET /api/activity (Authenticated audit log)
+router.get('/activity', requireAuth, async (req, res) => {
+  try {
+    const admin = req.user.role === 'admin' || req.user.role === 'super_admin';
+    const [rows] = admin
+      ? await pool.query('SELECT id, user_id, action, entity_type, entity_id, ip_address, created_at FROM activity_logs ORDER BY id DESC LIMIT 50')
+      : await pool.query(
+          'SELECT id, user_id, action, entity_type, entity_id, ip_address, created_at FROM activity_logs WHERE user_id = ? ORDER BY id DESC LIMIT 50',
+          [req.user.id]
+        );
+    return res.json({ success: true, logs: rows });
+  } catch {
+    return res.json({ success: true, logs: [] });
+  }
+});
+
+// POST /api/chat (with persistent session history)
 router.post('/chat', async (req, res) => {
-  const { action = 'send_message', message = '' } = req.body || {};
+  const { action = 'send_message', message = '', session_id = 'default' } = req.body || {};
+  const cleanSession = String(session_id || 'default').slice(0, 64);
   const greeting = 'Hi there! I am the DobbyPay Support Bot. How can I help you today?';
 
   if (action === 'get_status') {
     return res.json({ success: true, enabled: true, greeting });
   }
   if (action === 'load_history') {
+    try {
+      const [rows] = await pool.query(
+        'SELECT id, sender, message, created_at FROM chat_messages WHERE session_id = ? ORDER BY id ASC LIMIT 50',
+        [cleanSession]
+      );
+      if (rows.length > 0) {
+        return res.json({ success: true, messages: rows });
+      }
+    } catch {
+      // Fallback to default greeting
+    }
     return res.json({ success: true, messages: [{ sender: 'bot', message: greeting }] });
   }
   if (action === 'send_message') {
-    if (!String(message).trim()) {
+    const cleanMsg = String(message).trim();
+    if (!cleanMsg) {
       return res.status(400).json({ success: false, error: 'Message cannot be empty.' });
     }
-    const reply = getAutoReply(message);
-    return res.json({ success: true, reply, bot_enabled: true });
+    const { reply, handoff } = getAutoReply(cleanMsg);
+    try {
+      await pool.query('INSERT INTO chat_messages (session_id, sender, message) VALUES (?, ?, ?), (?, ?, ?)', [
+        cleanSession,
+        'customer',
+        cleanMsg,
+        cleanSession,
+        'bot',
+        reply,
+      ]);
+    } catch {
+      // Non-fatal if chat_messages table isn't created
+    }
+    return res.json({ success: true, reply, handoff, bot_enabled: true });
   }
   return res.status(400).json({ success: false, error: 'Invalid chat action.' });
 });

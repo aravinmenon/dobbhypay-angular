@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ApiService, Invoice } from '../../services/api.service';
+import { AuthService } from '../../services/auth.service';
 import { CurrencyService } from '../../services/currency.service';
 
 @Component({
@@ -15,8 +16,13 @@ import { CurrencyService } from '../../services/currency.service';
         </a>
         <div class="toolbar-right">
           <button type="button" class="btn btn-ghost" (click)="printInvoice()">
-            <i class="fas fa-print"></i> Print / Save PDF
+            <i class="fas fa-file-pdf"></i> Download / Print PDF
           </button>
+          @if (auth.isLoggedIn() && invoice().status !== 'paid') {
+            <button type="button" class="btn btn-ghost" (click)="markPaid()">
+              <i class="fas fa-check-circle"></i> Mark Paid
+            </button>
+          }
           @if (invoice().status !== 'paid') {
             <a
               routerLink="/upi-checkout"
@@ -29,6 +35,10 @@ import { CurrencyService } from '../../services/currency.service';
         </div>
       </div>
 
+      @if (notice()) {
+        <div class="notice no-print">{{ notice() }}</div>
+      }
+
       <div class="invoice-sheet">
         <div class="sheet-top">
           <div>
@@ -39,6 +49,7 @@ import { CurrencyService } from '../../services/currency.service';
           <div class="inv-meta">
             <h1>TAX INVOICE</h1>
             <p><strong>{{ invoice().invoice_number }}</strong></p>
+            <p class="muted">Currency: {{ invoice().currency || 'INR' }}</p>
             <span class="badge" [class.paid]="invoice().status === 'paid'">
               {{ invoice().status.toUpperCase() }}
             </span>
@@ -86,6 +97,9 @@ import { CurrencyService } from '../../services/currency.service';
 
         <div class="totals-box">
           <div class="row"><span>Subtotal</span><span>{{ currencyService.formatInr(invoice().subtotal) }}</span></div>
+          @if (invoice().tax_amount) {
+            <div class="row"><span>Tax / GST</span><span>{{ currencyService.formatInr(invoice().tax_amount!) }}</span></div>
+          }
           @if (invoice().cgst_amount) {
             <div class="row"><span>CGST (9%)</span><span>{{ currencyService.formatInr(invoice().cgst_amount!) }}</span></div>
           }
@@ -123,7 +137,17 @@ import { CurrencyService } from '../../services/currency.service';
       flex-wrap: wrap;
       gap: 12px;
     }
-    .toolbar-right { display: flex; gap: 10px; }
+    .toolbar-right { display: flex; gap: 10px; flex-wrap: wrap; }
+    .notice {
+      max-width: 880px;
+      margin: 0 auto 16px;
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.3);
+      color: #4ade80;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+    }
     .invoice-sheet {
       max-width: 880px;
       margin: 0 auto;
@@ -199,15 +223,19 @@ import { CurrencyService } from '../../services/currency.service';
     @media print {
       .no-print { display: none !important; }
       .invoice-page { background: #fff; padding: 0; }
-      .invoice-sheet { background: #fff; color: #000; border: none; }
+      .invoice-sheet { background: #fff; color: #000; border: none; padding: 16px; }
+      .items-table th { background: #f3f4f6; color: #111; }
+      .items-table td, .totals-box .row, .muted, .notes { color: #222; }
     }
   `],
 })
 export class ViewInvoiceComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(ApiService);
+  readonly auth = inject(AuthService);
   readonly currencyService = inject(CurrencyService);
 
+  readonly notice = signal('');
   readonly invoice = signal<Invoice>({
     id: 1,
     invoice_number: 'INV-2026-00101',
@@ -224,6 +252,7 @@ export class ViewInvoiceComponent implements OnInit {
     sgst_amount: 1800,
     igst_amount: 0,
     total: 23600,
+    currency: 'INR',
     status: 'pending',
     due_date: '2026-12-25',
     terms: 'Payment due within 15 days of invoice date.',
@@ -249,6 +278,17 @@ export class ViewInvoiceComponent implements OnInit {
       error: () => {
         // Keep fallback sample invoice when unauthenticated or invoice does not exist yet
       },
+    });
+  }
+
+  markPaid(): void {
+    const id = this.invoice().id;
+    this.api.updateInvoiceStatus(id, 'paid').subscribe({
+      next: () => {
+        this.invoice.update((inv) => ({ ...inv, status: 'paid' }));
+        this.notice.set(`Invoice ${this.invoice().invoice_number} marked as PAID.`);
+      },
+      error: () => this.notice.set('Could not update invoice status.'),
     });
   }
 

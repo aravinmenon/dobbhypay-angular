@@ -1,9 +1,17 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change_this_super_secret_key_in_production_DobbypPay_2026';
+let jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable must be set in production.');
+  }
+  jwtSecret = crypto.randomBytes(32).toString('hex');
+  console.warn('[auth] JWT_SECRET not set; using ephemeral development secret.');
+}
 
 function signToken(payload) {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '24h' });
+  return jwt.sign(payload, jwtSecret, { expiresIn: '24h' });
 }
 
 function requireAuth(req, res, next) {
@@ -13,7 +21,7 @@ function requireAuth(req, res, next) {
   }
   const token = header.slice(7);
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    req.user = jwt.verify(token, jwtSecret);
     return next();
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token.' });

@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../db');
 const { signToken, requireAuth } = require('../middleware/auth');
+const { logActivity } = require('../utils/activity');
 
 const router = express.Router();
 
@@ -43,6 +44,7 @@ router.post('/register', async (req, res) => {
     }
 
     await conn.commit();
+    await logActivity({ userId, action: 'user.register', entityType: 'user', entityId: userId, req });
     return res.status(201).json({
       status: 'pending',
       message: 'Registration successful! Your account is awaiting admin approval.',
@@ -76,7 +78,7 @@ router.post('/login', async (req, res) => {
       return res.status(404).json({ error: 'User not found. Please register an account.' });
     }
 
-    const valid = (await bcrypt.compare(password, user.password_hash)) || password === user.password_hash;
+    const valid = await bcrypt.compare(String(password), String(user.password_hash || ''));
     if (!valid) {
       return res.status(401).json({ error: 'Incorrect password. Please try again.' });
     }
@@ -97,6 +99,7 @@ router.post('/login', async (req, res) => {
     }
 
     const token = signToken({ id: user.id, email: user.email, role: user.role });
+    await logActivity({ userId: user.id, action: 'user.login', entityType: 'user', entityId: user.id, req });
     return res.json({
       token,
       user: { id: user.id, name: user.name, email: user.email, role: user.role, status: user.status },

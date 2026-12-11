@@ -44,6 +44,24 @@ export interface Invoice {
   items?: InvoiceItem[];
 }
 
+export interface InvoiceStats {
+  total_invoices: number;
+  paid_revenue: number;
+  pending_amount: number;
+  overdue_count: number;
+  monthly: Array<{ month: string; paid: number; pending: number; count: number }>;
+}
+
+export interface ActivityLog {
+  id: number;
+  user_id?: number;
+  action: string;
+  entity_type?: string;
+  entity_id?: number;
+  ip_address?: string;
+  created_at: string;
+}
+
 export interface Client {
   id: number;
   name: string;
@@ -105,12 +123,22 @@ export class ApiService {
   private readonly http = inject(HttpClient);
 
   // ── Invoices ──
-  getInvoices(page = 1, status?: string): Observable<{ invoices: Invoice[]; total: number; page: number; pages: number }> {
+  getInvoices(
+    page = 1,
+    filters?: { status?: string; q?: string; from?: string; to?: string }
+  ): Observable<{ invoices: Invoice[]; total: number; page: number; pages: number }> {
     let params = new HttpParams().set('page', page);
-    if (status) params = params.set('status', status);
+    if (filters?.status) params = params.set('status', filters.status);
+    if (filters?.q) params = params.set('q', filters.q);
+    if (filters?.from) params = params.set('from', filters.from);
+    if (filters?.to) params = params.set('to', filters.to);
     return this.http.get<{ invoices: Invoice[]; total: number; page: number; pages: number }>('/api/invoices', {
       params,
     });
+  }
+
+  getInvoiceStats(): Observable<InvoiceStats> {
+    return this.http.get<InvoiceStats>('/api/invoices/stats');
   }
 
   getInvoice(id: number): Observable<Invoice> {
@@ -121,16 +149,24 @@ export class ApiService {
     return this.http.post<{ id: number; invoice_number?: string }>('/api/invoices', payload);
   }
 
-  updateInvoice(id: number, payload: Record<string, unknown>): Observable<unknown> {
-    return this.http.put(`/api/invoices/${id}`, payload);
+  updateInvoiceStatus(id: number, status: string): Observable<{ success: boolean; status: string }> {
+    return this.http.patch<{ success: boolean; status: string }>(`/api/invoices/${id}/status`, { status });
   }
 
   deleteInvoice(id: number): Observable<unknown> {
     return this.http.delete(`/api/invoices/${id}`);
   }
 
-  sendInvoice(invoiceId: number): Observable<unknown> {
-    return this.http.post(`/api/invoices/${invoiceId}/send`, {});
+  sendInvoice(invoiceId: number): Observable<{ success: boolean; message: string; pay_link?: string }> {
+    return this.http.post<{ success: boolean; message: string; pay_link?: string }>(`/api/invoices/${invoiceId}/send`, {});
+  }
+
+  remindInvoice(invoiceId: number): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>(`/api/invoices/${invoiceId}/remind`, {});
+  }
+
+  exportInvoicesCsv(): Observable<Blob> {
+    return this.http.get('/api/invoices/export/csv', { responseType: 'blob' });
   }
 
   // ── Clients ──
@@ -145,6 +181,15 @@ export class ApiService {
 
   deleteClient(id: number): Observable<unknown> {
     return this.http.delete(`/api/clients/${id}`);
+  }
+
+  exportClientsCsv(): Observable<Blob> {
+    return this.http.get('/api/clients/export/csv', { responseType: 'blob' });
+  }
+
+  // ── Activity / Audit Log ──
+  getActivityLogs(): Observable<{ success: boolean; logs: ActivityLog[] }> {
+    return this.http.get<{ success: boolean; logs: ActivityLog[] }>('/api/activity');
   }
 
   // ── Offers ──
@@ -183,8 +228,8 @@ export class ApiService {
     amount: number;
     upi_pin: string;
     note?: string;
-  }): Observable<{ success: boolean; message: string; txn_ref?: string; new_balance?: number }> {
-    return this.http.post<{ success: boolean; message: string; txn_ref?: string; new_balance?: number }>(
+  }): Observable<{ success: boolean; message: string; txn_ref?: string; new_balance?: number; matched_invoice?: string | null }> {
+    return this.http.post<{ success: boolean; message: string; txn_ref?: string; new_balance?: number; matched_invoice?: string | null }>(
       '/api/upi/transfer',
       payload
     );
@@ -225,16 +270,18 @@ export class ApiService {
     });
   }
 
-  loadChatHistory(): Observable<{ success: boolean; messages: ChatMessage[] }> {
+  loadChatHistory(sessionId: string): Observable<{ success: boolean; messages: ChatMessage[] }> {
     return this.http.post<{ success: boolean; messages: ChatMessage[] }>('/api/chat', {
       action: 'load_history',
+      session_id: sessionId,
     });
   }
 
-  sendChatMessage(message: string): Observable<{ success: boolean; reply?: string; message?: string }> {
-    return this.http.post<{ success: boolean; reply?: string; message?: string }>('/api/chat', {
+  sendChatMessage(message: string, sessionId: string): Observable<{ success: boolean; reply?: string; message?: string; handoff?: boolean }> {
+    return this.http.post<{ success: boolean; reply?: string; message?: string; handoff?: boolean }>('/api/chat', {
       action: 'send_message',
       message,
+      session_id: sessionId,
     });
   }
 }

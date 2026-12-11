@@ -51,7 +51,6 @@ import { RouterLink } from '@angular/router';
 
         <div class="footer-bottom">
           <p>&copy; {{ year }} DobbyPay. All rights reserved.</p>
-          <p>Powered by Angular + Express API + MySQL</p>
         </div>
       </div>
     </footer>
