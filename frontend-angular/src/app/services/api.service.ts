@@ -36,6 +36,8 @@ export interface Invoice {
   discount_amount?: number;
   total: number;
   currency?: string;
+  doc_type?: 'invoice' | 'quote';
+  recurrence?: 'none' | 'monthly' | 'quarterly' | 'yearly';
   status: string;
   due_date?: string;
   notes?: string;
@@ -315,6 +317,34 @@ export class ApiService {
       action: 'send_message',
       message,
       session_id: sessionId,
+    });
+  }
+
+  // ── Quotes, Recurring & Password Management ──
+  convertQuoteToInvoice(id: number): Observable<{ success: boolean; invoice_number: string; message: string }> {
+    return this.http.post<{ success: boolean; invoice_number: string; message: string }>(
+      `/api/invoices/${id}/convert-to-invoice`,
+      {}
+    );
+  }
+
+  generateRecurringInvoice(id: number): Observable<{ success: boolean; id: number; invoice_number: string; message: string }> {
+    return this.http.post<{ success: boolean; id: number; invoice_number: string; message: string }>(
+      `/api/invoices/${id}/generate-recurring`,
+      {}
+    );
+  }
+
+  changePassword(current_password: string, new_password: string): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>('/api/auth/change-password', {
+      current_password,
+      new_password,
+    });
+  }
+
+  adminResetPassword(userId: number, password: string): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>(`/api/admin/users/${userId}/reset-password`, {
+      password,
     });
   }
 }

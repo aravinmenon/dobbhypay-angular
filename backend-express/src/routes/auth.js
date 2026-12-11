@@ -123,4 +123,30 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
+// POST /api/auth/change-password
+router.post('/change-password', requireAuth, async (req, res) => {
+  const { current_password = '', new_password = '' } = req.body || {};
+  if (!current_password || !new_password) {
+    return res.status(400).json({ error: 'Current password and new password are required.' });
+  }
+  if (String(new_password).length < 8) {
+    return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+  }
+  try {
+    const [rows] = await pool.query('SELECT id, password_hash FROM users WHERE id = ?', [req.user.id]);
+    const user = rows[0];
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const ok = await bcrypt.compare(String(current_password), String(user.password_hash || ''));
+    if (!ok) return res.status(401).json({ error: 'Current password is incorrect.' });
+
+    const hash = await bcrypt.hash(String(new_password), 12);
+    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hash, user.id]);
+    await logActivity({ userId: user.id, action: 'user.change_password', entityType: 'user', entityId: user.id, req });
+    return res.json({ message: 'Password updated successfully.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 module.exports = router;

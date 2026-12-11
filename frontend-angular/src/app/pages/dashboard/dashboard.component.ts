@@ -201,7 +201,15 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                 <tbody>
                   @for (inv of invoices(); track inv.id) {
                     <tr>
-                      <td><strong>{{ inv.invoice_number }}</strong></td>
+                      <td>
+                        <strong>{{ inv.invoice_number }}</strong>
+                        @if (inv.doc_type === 'quote') {
+                          <small class="muted"> · Quote</small>
+                        }
+                        @if (inv.recurrence && inv.recurrence !== 'none') {
+                          <small class="muted"> · {{ inv.recurrence }}</small>
+                        }
+                      </td>
                       <td>{{ inv.client_name || '-' }}</td>
                       <td>{{ inv.due_date || '-' }}</td>
                       <td>{{ currencyService.formatInr(inv.total) }} <small class="muted">{{ inv.currency || 'INR' }}</small></td>
@@ -347,6 +355,9 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                         @if (isSuperAdmin() && u.status !== 'active') {
                           <button type="button" class="link-btn green" (click)="activateAsSuperAdmin(u.id)">Activate</button>
                         }
+                        @if (isSuperAdmin()) {
+                          <button type="button" class="link-btn" (click)="resetUserPassword(u)">Reset PW</button>
+                        }
                         @if (u.status !== 'suspended' && u.id !== auth.user()?.id) {
                           <button type="button" class="link-btn danger" (click)="suspendUser(u.id)">Suspend</button>
                         }
@@ -406,6 +417,23 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
               <div><small class="muted">Status</small><p>{{ auth.user()?.status || 'active' }}</p></div>
             </div>
           </div>
+
+          <div class="card" style="margin-top: 16px;">
+            <h2>Change Password</h2>
+            <form (ngSubmit)="submitChangePassword()" class="two-col" style="max-width: 640px;">
+              <div>
+                <label>Current Password</label>
+                <input type="password" name="curPw" [(ngModel)]="passwordForm.current" required />
+              </div>
+              <div>
+                <label>New Password (min 8 chars)</label>
+                <input type="password" name="newPw" [(ngModel)]="passwordForm.next" minlength="8" required />
+              </div>
+              <div style="grid-column: 1 / -1;">
+                <button type="submit" class="btn btn-primary">Update Password</button>
+              </div>
+            </form>
+          </div>
         }
       </main>
     </div>
@@ -463,6 +491,24 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                   <option value="GBP">GBP (£)</option>
                   <option value="AED">AED</option>
                   <option value="SGD">SGD</option>
+                </select>
+              </div>
+            </div>
+            <div class="two-col">
+              <div>
+                <label>Document Type</label>
+                <select name="doc_type" [(ngModel)]="newInvoice.doc_type">
+                  <option value="invoice">Invoice</option>
+                  <option value="quote">Quote / Estimate</option>
+                </select>
+              </div>
+              <div>
+                <label>Recurrence</label>
+                <select name="recurrence" [(ngModel)]="newInvoice.recurrence">
+                  <option value="none">One-time</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="yearly">Yearly</option>
                 </select>
               </div>
             </div>
@@ -751,9 +797,13 @@ export class DashboardComponent implements OnInit {
     description: '',
     unit_price: 5000,
     currency: 'INR',
+    doc_type: 'invoice' as 'invoice' | 'quote',
+    recurrence: 'none' as 'none' | 'monthly' | 'quarterly' | 'yearly',
     tax_rate: 18,
     due_date: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
   };
+
+  passwordForm = { current: '', next: '' };
 
   readonly paidTotal = computed(() =>
     this.invoices()
@@ -910,6 +960,8 @@ export class DashboardComponent implements OnInit {
       client_id: Number(this.newInvoice.client_id),
       due_date: this.newInvoice.due_date,
       currency: this.newInvoice.currency,
+      doc_type: this.newInvoice.doc_type,
+      recurrence: this.newInvoice.recurrence,
       tax_rate: taxRate,
       items: [
         {
@@ -964,6 +1016,53 @@ export class DashboardComponent implements OnInit {
         this.flash(`Invoice #${id} deleted.`);
         this.refreshData();
       },
+    });
+  }
+
+  convertQuote(id: number): void {
+    this.api.convertQuoteToInvoice(id).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'Converted quote to invoice.');
+        this.refreshData();
+      },
+      error: (err) => this.flash(err?.error?.error || 'Failed to convert quote.'),
+    });
+  }
+
+  generateRecurring(id: number): void {
+    this.api.generateRecurringInvoice(id).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'Generated next recurring invoice.');
+        this.refreshData();
+      },
+      error: (err) => this.flash(err?.error?.error || 'Failed to generate recurring invoice.'),
+    });
+  }
+
+  resetUserPassword(u: ManagedUser): void {
+    const nextPw = window.prompt(`Enter a new password (min 8 chars) for ${u.email}:`);
+    if (!nextPw) return;
+    if (nextPw.length < 8) {
+      this.flash('Password must be at least 8 characters.');
+      return;
+    }
+    this.api.adminResetPassword(u.id, nextPw).subscribe({
+      next: (res) => this.flash(res?.message || `Password reset for ${u.email}.`),
+      error: (err) => this.flash(err?.error?.error || 'Password reset failed.'),
+    });
+  }
+
+  submitChangePassword(): void {
+    if (!this.passwordForm.current || this.passwordForm.next.length < 8) {
+      this.flash('Enter your current password and a new password (8+ chars).');
+      return;
+    }
+    this.api.changePassword(this.passwordForm.current, this.passwordForm.next).subscribe({
+      next: (res) => {
+        this.passwordForm = { current: '', next: '' };
+        this.flash(res?.message || 'Password updated successfully.');
+      },
+      error: (err) => this.flash(err?.error?.error || 'Could not update password.'),
     });
   }
 

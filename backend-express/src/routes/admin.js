@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const pool = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { logActivity } = require('../utils/activity');
+const { sendMail } = require('../utils/mailer');
 
 const router = express.Router();
 
@@ -55,7 +56,22 @@ router.post('/users/:id/superadmin-approve', requireAuth, requireRole('super_adm
     if (result.affectedRows === 0) return res.status(404).json({ error: 'User not found.' });
 
     await logActivity({ userId: req.user.id, action: 'superadmin.activate_user', entityType: 'user', entityId: id, req });
-    return res.json({ success: true, message: `User #${id} activated by Super Admin.` });
+
+    const [uRows] = await pool.query('SELECT name, email FROM users WHERE id = ?', [id]);
+    const target = uRows[0];
+    let emailResult = { sent: false };
+    if (target?.email) {
+      emailResult = await sendMail({
+        to: target.email,
+        subject: 'Your DobbyPay account is now active',
+        text: `Hi ${target.name || 'there'},\n\nYour DobbyPay account has been approved and activated. You can now sign in and start sending invoices.\n\n— DobbyPay Team`,
+      });
+    }
+    return res.json({
+      success: true,
+      message: `User #${id} activated by Super Admin.`,
+      email_sent: emailResult.sent,
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

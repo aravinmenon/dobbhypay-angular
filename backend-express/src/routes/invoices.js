@@ -2,6 +2,7 @@ const express = require('express');
 const pool = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { logActivity } = require('../utils/activity');
+const { sendMail } = require('../utils/mailer');
 
 const router = express.Router();
 
@@ -215,7 +216,17 @@ router.get('/:id', requireAuth, async (req, res) => {
 
 // POST /api/invoices
 router.post('/', requireAuth, async (req, res) => {
-  const { client_id, due_date, tax_rate = 18, currency = 'INR', notes = '', terms = '', items = [] } = req.body || {};
+  const {
+    client_id,
+    due_date,
+    tax_rate = 18,
+    currency = 'INR',
+    doc_type = 'invoice',
+    recurrence = 'none',
+    notes = '',
+    terms = '',
+    items = [],
+  } = req.body || {};
   if (!client_id || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'client_id and at least one item are required.' });
   }
@@ -232,10 +243,15 @@ router.post('/', requireAuth, async (req, res) => {
     return res.status(403).json({ error: 'Selected client does not belong to your company.' });
   }
 
+  const cleanDocType = doc_type === 'quote' ? 'quote' : 'invoice';
+  const allowedRec = new Set(['none', 'monthly', 'quarterly', 'yearly']);
+  const cleanRecurrence = allowedRec.has(String(recurrence)) ? String(recurrence) : 'none';
+  const prefix = cleanDocType === 'quote' ? 'QUO' : 'INV';
+
   const subtotal = items.reduce((sum, it) => sum + Number(it.quantity || 1) * Number(it.unit_price || 0), 0);
   const taxAmount = Number(((subtotal * Number(tax_rate)) / 100).toFixed(2));
   const total = Number((subtotal + taxAmount).toFixed(2));
-  const invNumber = `INV-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+  const invNumber = `${prefix}-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
   const cleanCurrency = String(currency || 'INR').toUpperCase().slice(0, 3);
   const today = new Date().toISOString().slice(0, 10);
 
@@ -243,9 +259,9 @@ router.post('/', requireAuth, async (req, res) => {
   try {
     await conn.beginTransaction();
     const [result] = await conn.query(
-      `INSERT INTO invoices (company_id, client_id, invoice_number, issue_date, due_date, subtotal, tax_amount, total, currency, status, notes, terms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
-      [companyId, Number(client_id), invNumber, today, due_date || today, subtotal, taxAmount, total, cleanCurrency, notes, terms]
+      `INSERT INTO invoices (company_id, client_id, invoice_number, doc_type, recurrence, issue_date, due_date, subtotal, tax_amount, total, currency, status, notes, terms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+      [companyId, Number(client_id), invNumber, cleanDocType, cleanRecurrence, today, due_date || today, subtotal, taxAmount, total, cleanCurrency, notes, terms]
     );
     const invoiceId = result.insertId;
 
@@ -259,8 +275,15 @@ router.post('/', requireAuth, async (req, res) => {
     }
 
     await conn.commit();
-    await logActivity({ userId: req.user.id, action: `invoice.create:${invNumber}`, entityType: 'invoice', entityId: invoiceId, req });
-    return res.status(201).json({ id: invoiceId, invoice_number: invNumber, total, currency: cleanCurrency });
+    await logActivity({ userId: req.user.id, action: `${cleanDocType}.create:${invNumber}`, entityType: 'invoice', entityId: invoiceId, req });
+    return res.status(201).json({
+      id: invoiceId,
+      invoice_number: invNumber,
+      doc_type: cleanDocType,
+      recurrence: cleanRecurrence,
+      total,
+      currency: cleanCurrency,
+    });
   } catch (err) {
     await conn.rollback();
     return res.status(500).json({ error: err.message });
@@ -304,7 +327,7 @@ router.post('/:id/send', requireAuth, async (req, res) => {
     const params = admin ? [id] : [id, companyId];
 
     const [rows] = await pool.query(
-      `SELECT i.id, i.invoice_number, i.total, c.email AS client_email, c.name AS client_name
+      `SELECT i.id, i.invoice_number, i.total, i.currency, i.due_date, c.email AS client_email, c.name AS client_name
        FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
        WHERE ${where} LIMIT 1`,
       params
@@ -315,9 +338,24 @@ router.post('/:id/send', requireAuth, async (req, res) => {
     await logActivity({ userId: req.user.id, action: `invoice.send:${rows[0].invoice_number}`, entityType: 'invoice', entityId: id, req });
 
     const payPath = `/upi-checkout?amount=${encodeURIComponent(rows[0].total)}&note=${encodeURIComponent(rows[0].invoice_number)}`;
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const fullPayUrl = `${origin}${payPath}`;
+
+    let emailResult = { sent: false };
+    if (rows[0].client_email) {
+      emailResult = await sendMail({
+        to: rows[0].client_email,
+        subject: `Invoice ${rows[0].invoice_number} from DobbyPay`,
+        text: `Hi ${rows[0].client_name || 'Client'},\n\nYou have a new invoice ${rows[0].invoice_number} for ${rows[0].currency || 'INR'} ${rows[0].total} (due ${rows[0].due_date || 'soon'}).\nPay online: ${fullPayUrl}\n\n— DobbyPay`,
+      });
+    }
+
     return res.json({
       success: true,
-      message: `Invoice ${rows[0].invoice_number} marked as sent${rows[0].client_email ? ` (${rows[0].client_email})` : ''}.`,
+      email_sent: emailResult.sent,
+      message: emailResult.sent
+        ? `Invoice ${rows[0].invoice_number} emailed to ${rows[0].client_email}.`
+        : `Invoice ${rows[0].invoice_number} marked as sent${rows[0].client_email ? ` (${rows[0].client_email})` : ''}.`,
       pay_link: payPath,
     });
   } catch (err) {
@@ -335,7 +373,7 @@ router.post('/:id/remind', requireAuth, async (req, res) => {
     const params = admin ? [id] : [id, companyId];
 
     const [rows] = await pool.query(
-      `SELECT i.id, i.invoice_number, i.total, c.email AS client_email
+      `SELECT i.id, i.invoice_number, i.total, i.currency, i.due_date, c.email AS client_email, c.name AS client_name
        FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
        WHERE ${where} LIMIT 1`,
       params
@@ -343,12 +381,101 @@ router.post('/:id/remind', requireAuth, async (req, res) => {
     if (!rows[0]) return res.status(404).json({ error: 'Invoice not found.' });
 
     await logActivity({ userId: req.user.id, action: `invoice.remind:${rows[0].invoice_number}`, entityType: 'invoice', entityId: id, req });
+
+    const payPath = `/upi-checkout?amount=${encodeURIComponent(rows[0].total)}&note=${encodeURIComponent(rows[0].invoice_number)}`;
+    const origin = `${req.protocol}://${req.get('host')}`;
+    let emailResult = { sent: false };
+    if (rows[0].client_email) {
+      emailResult = await sendMail({
+        to: rows[0].client_email,
+        subject: `Payment Reminder: Invoice ${rows[0].invoice_number}`,
+        text: `Hi ${rows[0].client_name || 'Client'},\n\nFriendly reminder that invoice ${rows[0].invoice_number} for ${rows[0].currency || 'INR'} ${rows[0].total} is due on ${rows[0].due_date || 'soon'}.\nPay online: ${origin}${payPath}\n\n— DobbyPay`,
+      });
+    }
+
     return res.json({
       success: true,
-      message: `Payment reminder logged for ${rows[0].invoice_number}${rows[0].client_email ? ` (${rows[0].client_email})` : ''}.`,
+      email_sent: emailResult.sent,
+      message: emailResult.sent
+        ? `Payment reminder emailed to ${rows[0].client_email} for ${rows[0].invoice_number}.`
+        : `Payment reminder logged for ${rows[0].invoice_number}${rows[0].client_email ? ` (${rows[0].client_email})` : ''}.`,
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/invoices/:id/convert-to-invoice (Quote -> Invoice)
+router.post('/:id/convert-to-invoice', requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const companyId = await getCompanyId(req.user.id);
+    const admin = isAdmin(req.user);
+    const where = admin ? 'id = ?' : 'id = ? AND company_id = ?';
+    const params = admin ? [id] : [id, companyId];
+
+    const [rows] = await pool.query(`SELECT id, invoice_number, doc_type FROM invoices WHERE ${where} LIMIT 1`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'Quote not found.' });
+
+    const newNumber = `INV-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+    await pool.query(
+      "UPDATE invoices SET doc_type = 'invoice', invoice_number = ?, status = 'draft' WHERE id = ?",
+      [newNumber, id]
+    );
+    await logActivity({ userId: req.user.id, action: `quote.convert:${newNumber}`, entityType: 'invoice', entityId: id, req });
+    return res.json({ success: true, invoice_number: newNumber, message: `Converted to invoice ${newNumber}.` });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/invoices/:id/generate-recurring (Clone next recurring invoice)
+router.post('/:id/generate-recurring', requireAuth, async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const id = Number(req.params.id);
+    const companyId = await getCompanyId(req.user.id);
+    const admin = isAdmin(req.user);
+    const where = admin ? 'id = ?' : 'id = ? AND company_id = ?';
+    const params = admin ? [id] : [id, companyId];
+
+    const [rows] = await conn.query(`SELECT * FROM invoices WHERE ${where} LIMIT 1`, params);
+    const src = rows[0];
+    if (!src) return res.status(404).json({ error: 'Invoice not found.' });
+
+    const baseDate = src.due_date ? new Date(src.due_date) : new Date();
+    if (src.recurrence === 'quarterly') baseDate.setMonth(baseDate.getMonth() + 3);
+    else if (src.recurrence === 'yearly') baseDate.setFullYear(baseDate.getFullYear() + 1);
+    else baseDate.setMonth(baseDate.getMonth() + 1);
+
+    const nextDue = baseDate.toISOString().slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    const newNumber = `INV-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    await conn.beginTransaction();
+    const [resInsert] = await conn.query(
+      `INSERT INTO invoices (company_id, client_id, invoice_number, doc_type, recurrence, issue_date, due_date, subtotal, tax_amount, total, currency, status, notes, terms)
+       VALUES (?, ?, ?, 'invoice', ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+      [src.company_id, src.client_id, newNumber, src.recurrence || 'monthly', today, nextDue, src.subtotal, src.tax_amount, src.total, src.currency || 'INR', src.notes || '', src.terms || '']
+    );
+    const newId = resInsert.insertId;
+
+    const [items] = await conn.query('SELECT * FROM invoice_items WHERE invoice_id = ?', [id]);
+    for (const it of items) {
+      await conn.query(
+        'INSERT INTO invoice_items (invoice_id, description, quantity, unit_price, tax_rate, total) VALUES (?, ?, ?, ?, ?, ?)',
+        [newId, it.description, it.quantity, it.unit_price, it.tax_rate, it.total]
+      );
+    }
+
+    await conn.commit();
+    await logActivity({ userId: req.user.id, action: `invoice.recurring:${newNumber}`, entityType: 'invoice', entityId: newId, req });
+    return res.status(201).json({ success: true, id: newId, invoice_number: newNumber, due_date: nextDue, message: `Generated recurring invoice ${newNumber} (due ${nextDue}).` });
+  } catch (err) {
+    await conn.rollback();
+    return res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
   }
 });
 

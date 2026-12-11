@@ -26,6 +26,18 @@ async function ensureAdminSchemaAndUsers() {
       await pool.query('ALTER TABLE users ADD COLUMN superadmin_approved TINYINT(1) NOT NULL DEFAULT 0');
     }
 
+    // Ensure invoices table has doc_type (invoice|quote) and recurrence columns
+    const [invCols] = await pool.query(
+      "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'invoices' AND COLUMN_NAME IN ('doc_type', 'recurrence')"
+    );
+    const existingInv = new Set(invCols.map((c) => c.COLUMN_NAME));
+    if (!existingInv.has('doc_type')) {
+      await pool.query("ALTER TABLE invoices ADD COLUMN doc_type ENUM('invoice','quote') NOT NULL DEFAULT 'invoice'");
+    }
+    if (!existingInv.has('recurrence')) {
+      await pool.query("ALTER TABLE invoices ADD COLUMN recurrence ENUM('none','monthly','quarterly','yearly') NOT NULL DEFAULT 'none'");
+    }
+
     // Upsert Super Admin
     await pool.query(
       `INSERT INTO users (name, email, password_hash, role, status, email_verified, admin_approved, superadmin_approved)
