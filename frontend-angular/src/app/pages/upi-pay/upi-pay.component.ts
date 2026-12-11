@@ -68,11 +68,7 @@ import { CurrencyService } from '../../services/currency.service';
           <div class="bank-card">
             <div>
               <h3>{{ acc.bank_name }} <span class="badge-upi">{{ acc.upi_id }}</span></h3>
-              <p class="muted">{{ acc.account_holder }} • A/C: {{ acc.account_number }} • IFSC: {{ acc.ifsc_code }}</p>
-            </div>
-            <div class="balance-box">
-              <small>Available Balance</small>
-              <strong>{{ currencyService.formatInr(acc.balance) }}</strong>
+              <p class="muted">{{ acc.account_holder }}</p>
             </div>
           </div>
         } @empty {
@@ -155,7 +151,7 @@ import { CurrencyService } from '../../services/currency.service';
             <label>From Account (Sender UPI ID)</label>
             <select name="sender_upi_id" [(ngModel)]="transfer.sender_upi_id" required>
               @for (acc of accounts(); track acc.id) {
-                <option [value]="acc.upi_id">{{ acc.bank_name }} — {{ acc.upi_id }} ({{ currencyService.formatInr(acc.balance) }})</option>
+                <option [value]="acc.upi_id">{{ acc.bank_name }} — {{ acc.upi_id }}</option>
               }
             </select>
             <label>Receiver UPI ID</label>
@@ -367,7 +363,9 @@ export class UpiPayComponent implements OnInit {
   }
 
   openAddModal(): void {
-    this.showAddModal.set(true);
+    // Bank accounts are linked by admins only (Admin Dashboard). No public linking.
+    this.toastOk.set(false);
+    this.toastMsg.set('Bank accounts are linked by the DobbyPay admin from the Admin Dashboard.');
   }
 
   openTransferModal(): void {

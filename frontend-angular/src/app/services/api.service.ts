@@ -64,6 +64,30 @@ export interface ActivityLog {
   created_at: string;
 }
 
+export interface AdminTransactionsResult {
+  success: boolean;
+  summary: {
+    total_count: number;
+    total_volume: number;
+    today_count: number;
+    today_volume: number;
+    total_balance: number;
+    accounts: number;
+  };
+  transactions: Array<{
+    id: number;
+    txn_ref: string;
+    sender_upi_id: string;
+    sender_name: string;
+    receiver_upi_id: string;
+    receiver_name: string;
+    amount: number;
+    status: string;
+    note: string;
+    created_at: string;
+  }>;
+}
+
 export interface BankCheckResult {
   success: boolean;
   ifsc_verified: boolean;
@@ -381,6 +405,15 @@ export class ApiService {
 
   deleteUpiAccount(id: number): Observable<{ success: boolean; message: string }> {
     return this.http.delete<{ success: boolean; message: string }>(`/api/upi/accounts/${id}`);
+  }
+
+  // ── Admin: UPI registry with balances & transaction totals (admin-only) ──
+  getAdminUpiAccounts(): Observable<{ success: boolean; accounts: UpiAccount[] }> {
+    return this.http.get<{ success: boolean; accounts: UpiAccount[] }>('/api/admin/upi-accounts');
+  }
+
+  getAdminTransactions(limit = 100): Observable<AdminTransactionsResult> {
+    return this.http.get<AdminTransactionsResult>('/api/admin/transactions', { params: { limit } });
   }
 
   // ── Admin Bank Account Check (IFSC + ledger balance) ──

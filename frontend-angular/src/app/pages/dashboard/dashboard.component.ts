@@ -2,7 +2,18 @@ import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
-import { ActivityLog, ApiService, BankCheckResult, Client, Invoice, InvoiceStats, ManagedUser, Offer, UpiAccount } from '../../services/api.service';
+import {
+  ActivityLog,
+  AdminTransactionsResult,
+  ApiService,
+  BankCheckResult,
+  Client,
+  Invoice,
+  InvoiceStats,
+  ManagedUser,
+  Offer,
+  UpiAccount,
+} from '../../services/api.service';
 import { CurrencyService } from '../../services/currency.service';
 
 type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | 'audit' | 'settings';
@@ -151,7 +162,7 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                       <td>{{ inv.client_name || 'Client' }}</td>
                       <td>{{ currencyService.formatInr(inv.total) }}</td>
                       <td><span class="status-pill" [class]="inv.status">{{ inv.status }}</span></td>
-                      <td><a [routerLink]="['/invoice', inv.id]" class="link-orange">View</a></td>
+                      <td><button type="button" class="link-btn" (click)="openInvoice(inv.id)">View</button></td>
                     </tr>
                   } @empty {
                     <tr><td colspan="5" class="muted">No invoices yet. Click "New Invoice" to create one.</td></tr>
@@ -215,7 +226,7 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                       <td>{{ currencyService.formatInr(inv.total) }} <small class="muted">{{ inv.currency || 'INR' }}</small></td>
                       <td><span class="status-pill" [class]="inv.status">{{ inv.status }}</span></td>
                       <td class="row-actions">
-                        <a [routerLink]="['/invoice', inv.id]" class="link-orange">Open</a>
+                        <button type="button" class="link-btn" (click)="openInvoice(inv.id)">Open</button>
                         @if (inv.status !== 'paid') {
                           <button type="button" class="link-btn" (click)="sendInvoiceEmail(inv.id)">Send</button>
                           <button type="button" class="link-btn" (click)="remindInvoice(inv.id)">Remind</button>
@@ -308,6 +319,54 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
 
         <!-- ADMIN & SUPER ADMIN TAB -->
         @if (tab() === 'admin' && isAdminUser()) {
+          <!-- TRANSACTIONS & AMOUNTS (where admin checks money movement) -->
+          <div class="card" style="margin-bottom: 16px;">
+            <div class="card-head">
+              <h2>Transactions &amp; Amounts</h2>
+              <button type="button" class="btn btn-ghost" (click)="loadAdminTransactions()">Refresh</button>
+            </div>
+
+            @if (adminTxn(); as t) {
+              <div class="profile-grid">
+                <div><small class="muted">Total Volume</small><p>{{ currencyService.formatInr(t.summary.total_volume) }}</p></div>
+                <div><small class="muted">Total Transactions</small><p>{{ t.summary.total_count }}</p></div>
+                <div><small class="muted">Today's Volume</small><p>{{ currencyService.formatInr(t.summary.today_volume) }} <small class="muted">({{ t.summary.today_count }})</small></p></div>
+                <div><small class="muted">Total Balance (all accounts)</small><p>{{ currencyService.formatInr(t.summary.total_balance) }} <small class="muted">({{ t.summary.accounts }} accounts)</small></p></div>
+              </div>
+            }
+
+            <div class="table-wrap" style="margin-top: 14px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Ref</th>
+                    <th>From</th>
+                    <th>To</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th>Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (t of adminTxn()?.transactions ?? []; track t.id) {
+                    <tr>
+                      <td class="muted">{{ t.created_at }}</td>
+                      <td><code>{{ t.txn_ref }}</code></td>
+                      <td>{{ t.sender_name }}<br /><small class="muted">{{ t.sender_upi_id }}</small></td>
+                      <td>{{ t.receiver_name }}<br /><small class="muted">{{ t.receiver_upi_id }}</small></td>
+                      <td><strong>{{ currencyService.formatInr(t.amount) }}</strong></td>
+                      <td><span class="status-pill" [class]="t.status === 'SUCCESS' ? 'paid' : 'draft'">{{ t.status }}</span></td>
+                      <td class="muted">{{ t.note }}</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="7" class="muted">No transactions yet.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <h2>User Approvals &amp; Roles ({{ managedUsers().length }})</h2>
@@ -476,6 +535,7 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                       <td class="muted">{{ acc.account_number }}</td>
                       <td>{{ currencyService.formatInr(acc.balance) }}</td>
                       <td>
+                        <button type="button" class="link-btn" (click)="editUpiBalance(acc)">Edit Balance</button>
                         <button type="button" class="link-btn danger" (click)="removeUpiAccount(acc.id)">Delete</button>
                       </td>
                     </tr>
@@ -575,6 +635,49 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
               <button type="submit" class="btn btn-primary">Save Client</button>
             </div>
           </form>
+        </div>
+      </div>
+    }
+
+    <!-- Invoice Detail Modal (opens in place, no page redirect) -->
+    @if (invoiceDetail(); as inv) {
+      <div class="modal-overlay" (click)="closeInvoice()">
+        <div class="modal-box" (click)="$event.stopPropagation()">
+          <h2>Invoice {{ inv.invoice_number }}</h2>
+          <div class="profile-grid">
+            <div><small class="muted">Client</small><p>{{ inv.client_name || '-' }}</p></div>
+            <div><small class="muted">Client Email</small><p>{{ inv.client_email || '-' }}</p></div>
+            <div><small class="muted">Status</small><p><span class="status-pill" [class]="inv.status">{{ inv.status }}</span></p></div>
+            <div><small class="muted">Due Date</small><p>{{ inv.due_date || '-' }}</p></div>
+            <div><small class="muted">Subtotal</small><p>{{ currencyService.formatInr(inv.subtotal) }}</p></div>
+            <div><small class="muted">Tax</small><p>{{ currencyService.formatInr(inv.tax_amount || 0) }}</p></div>
+            <div><small class="muted">Total</small><p><strong>{{ currencyService.formatInr(inv.total) }}</strong> <small class="muted">{{ inv.currency || 'INR' }}</small></p></div>
+          </div>
+          <div class="table-wrap" style="margin-top: 14px;">
+            <table>
+              <thead>
+                <tr><th>Item</th><th>Qty</th><th>Unit Price</th><th>Amount</th></tr>
+              </thead>
+              <tbody>
+                @for (it of inv.items ?? []; track $index) {
+                  <tr>
+                    <td>{{ it.description }}</td>
+                    <td>{{ it.quantity }}</td>
+                    <td>{{ currencyService.formatInr(it.unit_price) }}</td>
+                    <td>{{ currencyService.formatInr(it.quantity * it.unit_price) }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="4" class="muted">No line items.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (inv.notes) {
+            <p class="muted" style="margin-top: 12px;">Notes: {{ inv.notes }}</p>
+          }
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" (click)="closeInvoice()">Close</button>
+          </div>
         </div>
       </div>
     }
@@ -928,6 +1031,8 @@ export class DashboardComponent implements OnInit {
   bankCheck = { account_number: '', ifsc_code: '' };
   readonly bankCheckLoading = signal(false);
   readonly bankCheckResult = signal<BankCheckResult | null>(null);
+  readonly adminTxn = signal<AdminTransactionsResult | null>(null);
+  readonly invoiceDetail = signal<Invoice | null>(null);
   newUpi = {
     bank_name: '',
     account_holder: '',
@@ -1003,13 +1108,50 @@ export class DashboardComponent implements OnInit {
       error: () => this.flash('Failed to load users.'),
     });
     this.loadUpiAccounts();
+    this.loadAdminTransactions();
   }
 
   loadUpiAccounts(): void {
-    this.api.listUpiAccounts().subscribe({
+    this.api.getAdminUpiAccounts().subscribe({
       next: (res) => this.upiAccounts.set(res?.accounts ?? []),
       error: () => {},
     });
+  }
+
+  loadAdminTransactions(): void {
+    this.api.getAdminTransactions().subscribe({
+      next: (res) => this.adminTxn.set(res),
+      error: () => this.flash('Failed to load transactions.'),
+    });
+  }
+
+  editUpiBalance(acc: UpiAccount): void {
+    const raw = window.prompt(`New balance (INR) for ${acc.upi_id}:`, String(acc.balance));
+    if (raw === null) return;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) {
+      this.flash('Enter a valid amount (0 or more).');
+      return;
+    }
+    this.api.updateUpiAccount(acc.id, { balance: value }).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'Balance updated.');
+        this.loadUpiAccounts();
+        this.loadAdminTransactions();
+      },
+      error: (err) => this.flash(err?.error?.message || 'Failed to update balance.'),
+    });
+  }
+
+  openInvoice(id: number): void {
+    this.api.getInvoice(id).subscribe({
+      next: (inv) => this.invoiceDetail.set(inv),
+      error: () => this.flash('Could not open invoice.'),
+    });
+  }
+
+  closeInvoice(): void {
+    this.invoiceDetail.set(null);
   }
 
   runBankCheck(): void {

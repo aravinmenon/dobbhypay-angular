@@ -79,12 +79,13 @@ async function ensureAdminSchemaAndUsers() {
       ) ENGINE=InnoDB
     `);
 
+    // Passwords are set only when the account is first created. Restarts never overwrite
+    // a password that was changed later (via Change Password, reset, or SQL).
     // Upsert Super Admin
     await pool.query(
       `INSERT INTO users (name, email, password_hash, role, status, email_verified, admin_approved, superadmin_approved)
        VALUES ('DobbyPay Super Admin', 'superadmin@dobbhypay.com', ?, 'super_admin', 'active', 1, 1, 1)
        ON DUPLICATE KEY UPDATE
-         password_hash = VALUES(password_hash),
          role = 'super_admin',
          status = 'active',
          email_verified = 1,
@@ -98,7 +99,6 @@ async function ensureAdminSchemaAndUsers() {
       `INSERT INTO users (name, email, password_hash, role, status, email_verified, admin_approved, superadmin_approved)
        VALUES ('DobbyPay Admin', 'admin@dobbhypay.com', ?, 'admin', 'active', 1, 1, 1)
        ON DUPLICATE KEY UPDATE
-         password_hash = VALUES(password_hash),
          role = 'admin',
          status = 'active',
          email_verified = 1,

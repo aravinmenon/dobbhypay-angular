@@ -1,7 +1,20 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const rateLimit = require('express-rate-limit');
 const pool = require('../db');
+const { requireAuth, requireRole } = require('../middleware/auth');
 const { logActivity } = require('../utils/activity');
+
+// Brute-force protection for 4-digit UPI PIN transfers
+const transferLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many transfer attempts. Please try again in 15 minutes.' },
+});
+
+const ADMIN_ROLES = ['admin', 'super_admin'];
 
 const router = express.Router();
 
@@ -15,10 +28,12 @@ router.get('/gateway-config', (_req, res) => {
 });
 
 // GET /api/upi/accounts
+// Public list: only the fields needed to pick a sender/receiver.
+// Balances and account numbers are admin-only (see /api/admin/upi-accounts).
 router.get('/accounts', async (_req, res) => {
   try {
     const [accounts] = await pool.query(
-      'SELECT id, bank_name, account_number, ifsc_code, account_holder, upi_id, balance, is_primary, created_at FROM upi_accounts ORDER BY id ASC'
+      'SELECT id, bank_name, account_holder, upi_id FROM upi_accounts ORDER BY id ASC'
     );
     return res.json({ success: true, accounts });
   } catch (err) {
@@ -65,7 +80,7 @@ router.get('/validate', async (req, res) => {
 });
 
 // POST /api/upi/accounts (Bank-side register / generate new UPI ID)
-router.post('/accounts', async (req, res) => {
+router.post('/accounts', requireAuth, requireRole(...ADMIN_ROLES), async (req, res) => {
   const { bank_name, account_number, ifsc_code, account_holder, upi_id, upi_pin, balance } = req.body || {};
   if (!bank_name || !account_number || !ifsc_code || !account_holder || !upi_pin) {
     return res.status(400).json({ success: false, message: 'Bank name, account number, IFSC, account holder, and 4-digit UPI PIN are required.' });
@@ -89,7 +104,7 @@ router.post('/accounts', async (req, res) => {
   }
 
   const maskedAcc = 'XXXXXX' + String(account_number).slice(-4);
-  const initialBalance = balance !== undefined && Number(balance) >= 0 ? Number(balance) : 25000.0;
+  const initialBalance = balance !== undefined && Number(balance) >= 0 ? Number(balance) : 0;
 
   try {
     const [dup] = await pool.query('SELECT id FROM upi_accounts WHERE upi_id = ? LIMIT 1', [formattedUpi]);
@@ -116,7 +131,7 @@ router.post('/accounts', async (req, res) => {
 });
 
 // PUT /api/upi/accounts/:id
-router.put('/accounts/:id', async (req, res) => {
+router.put('/accounts/:id', requireAuth, requireRole(...ADMIN_ROLES), async (req, res) => {
   const id = Number(req.params.id);
   const { bank_name, ifsc_code, account_holder, balance } = req.body || {};
   try {
@@ -138,7 +153,7 @@ router.put('/accounts/:id', async (req, res) => {
 });
 
 // DELETE /api/upi/accounts/:id
-router.delete('/accounts/:id', async (req, res) => {
+router.delete('/accounts/:id', requireAuth, requireRole(...ADMIN_ROLES), async (req, res) => {
   const id = Number(req.params.id);
   try {
     const [result] = await pool.query('DELETE FROM upi_accounts WHERE id = ?', [id]);
@@ -151,28 +166,45 @@ router.delete('/accounts/:id', async (req, res) => {
 });
 
 // POST /api/upi/transfer
-router.post('/transfer', async (req, res) => {
+router.post('/transfer', transferLimiter, async (req, res) => {
   const { sender_upi_id, receiver_upi_id, amount, upi_pin, note = 'UPI Account Transfer' } = req.body || {};
   const amt = Number(amount || 0);
   if (!sender_upi_id || !receiver_upi_id || amt <= 0 || !upi_pin) {
     return res.status(400).json({ success: false, message: 'Sender, Receiver, Amount (> 0), and UPI PIN are required.' });
   }
+  if (String(sender_upi_id).toLowerCase() === String(receiver_upi_id).toLowerCase()) {
+    return res.status(400).json({ success: false, message: 'Sender and receiver must be different accounts.' });
+  }
 
   const conn = await pool.getConnection();
   try {
-    const [senders] = await conn.query('SELECT * FROM upi_accounts WHERE upi_id = ? LIMIT 1', [sender_upi_id]);
-    const sender = senders[0];
-    if (!sender) return res.status(404).json({ success: false, message: 'Sender UPI ID not found.' });
+    await conn.beginTransaction();
 
+    // Lock both rows in a fixed (id) order: the balance check and debit happen under the lock,
+    // which prevents double-spending and deadlocks between simultaneous transfers.
+    const [rows] = await conn.query(
+      'SELECT * FROM upi_accounts WHERE upi_id IN (?, ?) ORDER BY id FOR UPDATE',
+      [sender_upi_id, receiver_upi_id]
+    );
+    const sender = rows.find((r) => r.upi_id.toLowerCase() === String(sender_upi_id).toLowerCase());
+    const receiver = rows.find((r) => r.upi_id.toLowerCase() === String(receiver_upi_id).toLowerCase()) || null;
+
+    if (!sender) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: 'Sender UPI ID not found.' });
+    }
     const pinOk = await bcrypt.compare(String(upi_pin), sender.upi_pin_hash);
-    if (!pinOk) return res.status(401).json({ success: false, message: 'Incorrect UPI PIN.' });
-    if (Number(sender.balance) < amt) return res.status(400).json({ success: false, message: 'Insufficient balance.' });
+    if (!pinOk) {
+      await conn.rollback();
+      return res.status(401).json({ success: false, message: 'Incorrect UPI PIN.' });
+    }
+    if (Number(sender.balance) < amt) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'Insufficient balance.' });
+    }
 
-    const [receivers] = await conn.query('SELECT * FROM upi_accounts WHERE upi_id = ? LIMIT 1', [receiver_upi_id]);
-    const receiver = receivers[0];
     const txnRef = 'DBP' + Date.now() + Math.floor(1000 + Math.random() * 9000);
 
-    await conn.beginTransaction();
     await conn.query('UPDATE upi_accounts SET balance = balance - ? WHERE id = ?', [amt, sender.id]);
     if (receiver) {
       await conn.query('UPDATE upi_accounts SET balance = balance + ? WHERE id = ?', [amt, receiver.id]);

@@ -134,6 +134,51 @@ router.post('/users/:id/reset-password', requireAuth, requireRole('super_admin')
   }
 });
 
+// GET /api/admin/upi-accounts (admin & super_admin): full registry including balances
+router.get('/upi-accounts', requireAuth, requireRole('admin', 'super_admin'), async (_req, res) => {
+  try {
+    const [accounts] = await pool.query(
+      `SELECT id, bank_name, account_number, ifsc_code, account_holder, upi_id, balance, created_at
+       FROM upi_accounts ORDER BY id DESC`
+    );
+    return res.json({ success: true, accounts });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/admin/transactions (admin & super_admin): all UPI transactions plus amount totals
+router.get('/transactions', requireAuth, requireRole('admin', 'super_admin'), async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+  try {
+    const [[totals]] = await pool.query(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS volume,
+              COALESCE(SUM(CASE WHEN DATE(created_at) = CURDATE() THEN amount ELSE 0 END), 0) AS today_volume,
+              COALESCE(SUM(CASE WHEN DATE(created_at) = CURDATE() THEN 1 ELSE 0 END), 0) AS today_count
+       FROM upi_transactions WHERE status = 'SUCCESS'`
+    );
+    const [transactions] = await pool.query(
+      'SELECT id, txn_ref, sender_upi_id, sender_name, receiver_upi_id, receiver_name, amount, status, note, created_at FROM upi_transactions ORDER BY id DESC LIMIT ?',
+      [limit]
+    );
+    const [[balances]] = await pool.query('SELECT COALESCE(SUM(balance), 0) AS total_balance, COUNT(*) AS accounts FROM upi_accounts');
+    return res.json({
+      success: true,
+      summary: {
+        total_count: Number(totals.count),
+        total_volume: Number(totals.volume),
+        today_count: Number(totals.today_count),
+        today_volume: Number(totals.today_volume),
+        total_balance: Number(balances.total_balance),
+        accounts: Number(balances.accounts),
+      },
+      transactions,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // POST /api/admin/check-bank-account (admin & super_admin)
 // Verifies the IFSC branch via the public IFSC directory and looks up the
 // DobbyPay ledger balance for a registered UPI account. It does NOT fetch the
