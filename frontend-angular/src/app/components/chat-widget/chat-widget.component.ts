@@ -58,8 +58,24 @@ import { ApiService, ChatMessage } from '../../services/api.service';
           </div>
         }
 
-        <button type="button" class="chat-fab" (click)="toggle()" aria-label="Open support chat">
-          <i class="fas" [class.fa-comments]="!open()" [class.fa-times]="open()"></i>
+        <button type="button" class="chat-fab" (click)="toggle()" [attr.aria-label]="open() ? 'Close support chat' : 'Open support chat'">
+          @if (!open()) {
+            <svg class="chat-bolt" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+              <defs>
+                <linearGradient id="chatBoltGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#FFC15E" />
+                  <stop offset="50%" stop-color="#FF6B00" />
+                  <stop offset="100%" stop-color="#E63E00" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M13 2L4.5 13.5H11L9.8 22L19.5 10.5H13L13 2Z"
+                fill="url(#chatBoltGrad)"
+              />
+            </svg>
+          } @else {
+            <i class="fas fa-times"></i>
+          }
         </button>
       </div>
     }
@@ -79,18 +95,26 @@ import { ApiService, ChatMessage } from '../../services/api.service';
       width: 56px;
       height: 56px;
       border-radius: 50%;
-      background: linear-gradient(135deg, #FF6B00, #CC5500);
-      color: #fff;
-      border: none;
+      background: #0e0e0e;
+      color: #FF6B00;
+      border: 1.5px solid rgba(255, 107, 0, 0.55);
       font-size: 22px;
       cursor: pointer;
-      box-shadow: 0 10px 30px rgba(255, 107, 0, 0.45);
+      box-shadow: 0 10px 30px rgba(255, 107, 0, 0.35);
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: transform 0.2s;
+      transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
     }
-    .chat-fab:hover { transform: scale(1.06); }
+    .chat-fab:hover {
+      transform: scale(1.06);
+      border-color: #FF6B00;
+      box-shadow: 0 12px 34px rgba(255, 107, 0, 0.55);
+    }
+    .chat-bolt {
+      display: block;
+      filter: drop-shadow(0 0 6px rgba(255, 107, 0, 0.45));
+    }
     .chat-window {
       width: 340px;
       max-width: calc(100vw - 32px);

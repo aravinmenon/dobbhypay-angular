@@ -12,6 +12,7 @@ const offerRoutes = require('./routes/offers');
 const upiRoutes = require('./routes/upi');
 const publicRoutes = require('./routes/public');
 const adminRoutes = require('./routes/admin');
+const { ensureAdminSchemaAndUsers } = require('./utils/seedAdmins');
 
 const app = express();
 const PORT = Number(process.env.PORT || 5001);
@@ -52,4 +53,5 @@ if (fs.existsSync(angularDist)) {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`DobbyPay Express API running on port ${PORT}`);
+  ensureAdminSchemaAndUsers();
 });

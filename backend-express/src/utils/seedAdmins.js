@@ -1,0 +1,63 @@
+const pool = require('../db');
+
+const SUPERADMIN_HASH =
+  process.env.SUPERADMIN_PASSWORD_HASH ||
+  '$2a$12$RIzItmrektmD6FRUxf9geumx2oeT2fPPQWxJLFPmClT68BsG724zq';
+const ADMIN_HASH =
+  process.env.ADMIN_PASSWORD_HASH ||
+  '$2a$12$r2DvJf6.20vAvHClPRQDrO3tGZK7QNie5yQVnkSoL9v9JickW7SGy';
+
+async function ensureAdminSchemaAndUsers() {
+  try {
+    // Ensure role ENUM includes super_admin
+    await pool.query(
+      "ALTER TABLE users MODIFY COLUMN role ENUM('super_admin','admin','company','client') NOT NULL DEFAULT 'client'"
+    );
+
+    // Ensure approval columns exist
+    const [cols] = await pool.query(
+      "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME IN ('admin_approved', 'superadmin_approved')"
+    );
+    const existing = new Set(cols.map((c) => c.COLUMN_NAME));
+    if (!existing.has('admin_approved')) {
+      await pool.query('ALTER TABLE users ADD COLUMN admin_approved TINYINT(1) NOT NULL DEFAULT 0');
+    }
+    if (!existing.has('superadmin_approved')) {
+      await pool.query('ALTER TABLE users ADD COLUMN superadmin_approved TINYINT(1) NOT NULL DEFAULT 0');
+    }
+
+    // Upsert Super Admin
+    await pool.query(
+      `INSERT INTO users (name, email, password_hash, role, status, email_verified, admin_approved, superadmin_approved)
+       VALUES ('DobbyPay Super Admin', 'superadmin@dobbhypay.com', ?, 'super_admin', 'active', 1, 1, 1)
+       ON DUPLICATE KEY UPDATE
+         password_hash = VALUES(password_hash),
+         role = 'super_admin',
+         status = 'active',
+         email_verified = 1,
+         admin_approved = 1,
+         superadmin_approved = 1`,
+      [SUPERADMIN_HASH]
+    );
+
+    // Upsert Admin
+    await pool.query(
+      `INSERT INTO users (name, email, password_hash, role, status, email_verified, admin_approved, superadmin_approved)
+       VALUES ('DobbyPay Admin', 'admin@dobbhypay.com', ?, 'admin', 'active', 1, 1, 1)
+       ON DUPLICATE KEY UPDATE
+         password_hash = VALUES(password_hash),
+         role = 'admin',
+         status = 'active',
+         email_verified = 1,
+         admin_approved = 1,
+         superadmin_approved = 1`,
+      [ADMIN_HASH]
+    );
+
+    console.log('Admin and Super Admin accounts verified in MySQL.');
+  } catch (err) {
+    console.warn('Admin bootstrap skipped (MySQL not reachable or error):', err.message);
+  }
+}
+
+module.exports = { ensureAdminSchemaAndUsers };
