@@ -373,4 +373,50 @@ export class ApiService {
   deleteUpiAccount(id: number): Observable<{ success: boolean; message: string }> {
     return this.http.delete<{ success: boolean; message: string }>(`/api/upi/accounts/${id}`);
   }
+
+  // ── Subscriptions & Self-Service Billing ──
+  getSubscriptions(): Observable<{ success: boolean; plans: any[]; subscriptions: any[] }> {
+    return this.http.get<{ success: boolean; plans: any[]; subscriptions: any[] }>('/api/subscriptions');
+  }
+
+  createSubscription(payload: {
+    plan_slug: string;
+    billing_cycle: 'monthly' | 'yearly';
+    payment_method: 'upi_autopay' | 'paypal' | 'card';
+  }): Observable<{ success: boolean; message: string }> {
+    return this.http.post<{ success: boolean; message: string }>('/api/subscriptions', payload);
+  }
+
+  updateSubscriptionStatus(id: number, status: 'active' | 'cancelled' | 'past_due'): Observable<{ success: boolean; message: string }> {
+    return this.http.patch<{ success: boolean; message: string }>(`/api/subscriptions/${id}`, { status });
+  }
+
+  // ── Developer API Keys & Webhooks ──
+  getApiKeys(): Observable<{ success: boolean; keys: any[] }> {
+    return this.http.get<{ success: boolean; keys: any[] }>('/api/developer/keys');
+  }
+
+  createApiKey(name: string): Observable<{ success: boolean; api_key: string; message: string }> {
+    return this.http.post<{ success: boolean; api_key: string; message: string }>('/api/developer/keys', { name });
+  }
+
+  deleteApiKey(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(`/api/developer/keys/${id}`);
+  }
+
+  getWebhooks(): Observable<{ success: boolean; webhooks: any[] }> {
+    return this.http.get<{ success: boolean; webhooks: any[] }>('/api/developer/webhooks');
+  }
+
+  createWebhook(url: string, events: string): Observable<{ success: boolean; secret: string; message: string }> {
+    return this.http.post<{ success: boolean; secret: string; message: string }>('/api/developer/webhooks', { url, events });
+  }
+
+  testWebhook(id: number): Observable<{ success: boolean; delivered: boolean; message: string }> {
+    return this.http.post<{ success: boolean; delivered: boolean; message: string }>(`/api/developer/webhooks/${id}/test`, {});
+  }
+
+  deleteWebhook(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(`/api/developer/webhooks/${id}`);
+  }
 }

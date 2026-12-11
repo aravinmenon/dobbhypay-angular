@@ -38,6 +38,47 @@ async function ensureAdminSchemaAndUsers() {
       await pool.query("ALTER TABLE invoices ADD COLUMN recurrence ENUM('none','monthly','quarterly','yearly') NOT NULL DEFAULT 'none'");
     }
 
+    // Ensure subscriptions, api_keys, and webhooks tables exist
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS subscriptions (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        plan_slug VARCHAR(50) NOT NULL,
+        plan_name VARCHAR(100) NOT NULL,
+        billing_cycle ENUM('monthly','yearly') NOT NULL DEFAULT 'monthly',
+        amount DECIMAL(10,2) NOT NULL,
+        currency CHAR(3) NOT NULL DEFAULT 'INR',
+        payment_method ENUM('upi_autopay','paypal','card') NOT NULL DEFAULT 'upi_autopay',
+        status ENUM('active','past_due','cancelled') NOT NULL DEFAULT 'active',
+        next_billing_date DATE NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS api_keys (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        name VARCHAR(100) NOT NULL,
+        key_prefix VARCHAR(20) NOT NULL,
+        key_hash VARCHAR(255) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS webhooks (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        url VARCHAR(500) NOT NULL,
+        events VARCHAR(255) NOT NULL DEFAULT 'invoice.paid,subscription.renewed',
+        secret VARCHAR(128) NOT NULL,
+        is_active TINYINT(1) NOT NULL DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB
+    `);
+
     // Upsert Super Admin
     await pool.query(
       `INSERT INTO users (name, email, password_hash, role, status, email_verified, admin_approved, superadmin_approved)

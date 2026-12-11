@@ -14,6 +14,8 @@ const offerRoutes = require('./routes/offers');
 const upiRoutes = require('./routes/upi');
 const publicRoutes = require('./routes/public');
 const adminRoutes = require('./routes/admin');
+const subscriptionRoutes = require('./routes/subscriptions');
+const developerRoutes = require('./routes/developer');
 const { ensureAdminSchemaAndUsers } = require('./utils/seedAdmins');
 
 const app = express();
@@ -53,6 +55,8 @@ app.use('/api/clients', clientRoutes);
 app.use('/api/offers', offerRoutes);
 app.use('/api/upi', upiRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
+app.use('/api/developer', developerRoutes);
 app.use('/api', publicRoutes);
 
 // Serve built Angular frontend in production (Render Web Service)
