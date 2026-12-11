@@ -347,4 +347,30 @@ export class ApiService {
       password,
     });
   }
+
+  // ── UPI Validation & CRUD ──
+  validateUpiId(upiId: string): Observable<{
+    success: boolean;
+    valid: boolean;
+    registered: boolean;
+    message: string;
+    account?: { id: number; bank_name: string; ifsc_code: string; account_holder: string; upi_id: string };
+  }> {
+    const params = new HttpParams().set('upi_id', upiId);
+    return this.http.get<{
+      success: boolean;
+      valid: boolean;
+      registered: boolean;
+      message: string;
+      account?: { id: number; bank_name: string; ifsc_code: string; account_holder: string; upi_id: string };
+    }>('/api/upi/validate', { params });
+  }
+
+  updateUpiAccount(id: number, payload: Partial<UpiAccount>): Observable<{ success: boolean; message: string }> {
+    return this.http.put<{ success: boolean; message: string }>(`/api/upi/accounts/${id}`, payload);
+  }
+
+  deleteUpiAccount(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(`/api/upi/accounts/${id}`);
+  }
 }

@@ -26,27 +26,127 @@ router.get('/accounts', async (_req, res) => {
   }
 });
 
-// POST /api/upi/accounts
-router.post('/accounts', async (req, res) => {
-  const { bank_name, account_number, ifsc_code, account_holder, upi_id, upi_pin } = req.body || {};
-  if (!bank_name || !account_number || !ifsc_code || !account_holder || !upi_id || !upi_pin) {
-    return res.status(400).json({ success: false, message: 'All bank account fields and UPI PIN are required.' });
+// GET /api/upi/validate?upi_id=...
+router.get('/validate', async (req, res) => {
+  const raw = String(req.query.upi_id || '').trim().toLowerCase();
+  const formatOk = /^[a-z0-9._-]{2,}@[a-z0-9]{2,}$/.test(raw);
+  if (!formatOk) {
+    return res.json({
+      success: true,
+      valid: false,
+      registered: false,
+      message: 'Invalid UPI ID format. Example: name@dobbypay or 9876543210@okhdfc',
+    });
   }
 
-  let formattedUpi = String(upi_id).trim().toLowerCase();
-  if (!formattedUpi.includes('@')) formattedUpi += '@dobbypay';
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, bank_name, ifsc_code, account_holder, upi_id FROM upi_accounts WHERE upi_id = ? LIMIT 1',
+      [raw]
+    );
+    if (rows[0]) {
+      return res.json({
+        success: true,
+        valid: true,
+        registered: true,
+        account: rows[0],
+        message: `Verified: ${rows[0].account_holder} (${rows[0].bank_name})`,
+      });
+    }
+    return res.json({
+      success: true,
+      valid: true,
+      registered: false,
+      message: 'Valid UPI format (external / unregistered in DobbyPay).',
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// POST /api/upi/accounts (Bank-side register / generate new UPI ID)
+router.post('/accounts', async (req, res) => {
+  const { bank_name, account_number, ifsc_code, account_holder, upi_id, upi_pin, balance } = req.body || {};
+  if (!bank_name || !account_number || !ifsc_code || !account_holder || !upi_pin) {
+    return res.status(400).json({ success: false, message: 'Bank name, account number, IFSC, account holder, and 4-digit UPI PIN are required.' });
+  }
+
+  const cleanIfsc = String(ifsc_code).trim().toUpperCase();
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+    return res.status(400).json({ success: false, message: 'Invalid IFSC code format (e.g. HDFC0001234).' });
+  }
+  if (!/^\d{4}$/.test(String(upi_pin))) {
+    return res.status(400).json({ success: false, message: 'UPI PIN must be exactly 4 digits.' });
+  }
+
+  let formattedUpi = String(upi_id || '').trim().toLowerCase();
+  if (!formattedUpi) {
+    const slug = String(account_holder).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'user';
+    const tail = String(account_number).replace(/\D/g, '').slice(-4) || Math.floor(1000 + Math.random() * 9000);
+    formattedUpi = `${slug}${tail}@dobbypay`;
+  } else if (!formattedUpi.includes('@')) {
+    formattedUpi += '@dobbypay';
+  }
+
   const maskedAcc = 'XXXXXX' + String(account_number).slice(-4);
+  const initialBalance = balance !== undefined && Number(balance) >= 0 ? Number(balance) : 25000.0;
 
   try {
+    const [dup] = await pool.query('SELECT id FROM upi_accounts WHERE upi_id = ? LIMIT 1', [formattedUpi]);
+    if (dup.length > 0) {
+      return res.status(409).json({ success: false, message: `UPI ID ${formattedUpi} is already registered.` });
+    }
+
     const pinHash = await bcrypt.hash(String(upi_pin), 10);
-    await pool.query(
+    const [result] = await pool.query(
       `INSERT INTO upi_accounts (bank_name, account_number, ifsc_code, account_holder, upi_id, upi_pin_hash, balance)
-       VALUES (?, ?, ?, ?, ?, ?, 25000.00)`,
-      [bank_name, maskedAcc, String(ifsc_code).toUpperCase(), account_holder, formattedUpi, pinHash]
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [String(bank_name).trim(), maskedAcc, cleanIfsc, String(account_holder).trim(), formattedUpi, pinHash, initialBalance]
     );
-    return res.json({ success: true, message: `Bank Account ${bank_name} linked! UPI ID: ${formattedUpi}` });
+    await logActivity({ action: `upi.register:${formattedUpi}`, entityType: 'upi_account', entityId: result.insertId, req });
+    return res.status(201).json({
+      success: true,
+      id: result.insertId,
+      upi_id: formattedUpi,
+      message: `Bank Account ${bank_name} registered! UPI ID: ${formattedUpi}`,
+    });
   } catch (err) {
-    return res.status(400).json({ success: false, message: 'Failed to link account: ' + err.message });
+    return res.status(400).json({ success: false, message: 'Failed to register UPI account: ' + err.message });
+  }
+});
+
+// PUT /api/upi/accounts/:id
+router.put('/accounts/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const { bank_name, ifsc_code, account_holder, balance } = req.body || {};
+  try {
+    const [result] = await pool.query(
+      `UPDATE upi_accounts
+       SET bank_name = COALESCE(?, bank_name),
+           ifsc_code = COALESCE(?, ifsc_code),
+           account_holder = COALESCE(?, account_holder),
+           balance = COALESCE(?, balance)
+       WHERE id = ?`,
+      [bank_name || null, ifsc_code ? String(ifsc_code).toUpperCase() : null, account_holder || null, balance !== undefined ? Number(balance) : null, id]
+    );
+    if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'UPI account not found.' });
+    await logActivity({ action: 'upi.update', entityType: 'upi_account', entityId: id, req });
+    return res.json({ success: true, message: `UPI account #${id} updated.` });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// DELETE /api/upi/accounts/:id
+router.delete('/accounts/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    const [result] = await pool.query('DELETE FROM upi_accounts WHERE id = ?', [id]);
+    if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'UPI account not found.' });
+    await logActivity({ action: 'upi.delete', entityType: 'upi_account', entityId: id, req });
+    return res.json({ success: true, message: `UPI account #${id} deleted.` });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
   }
 });
 

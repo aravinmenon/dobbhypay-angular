@@ -2,7 +2,7 @@ import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
-import { ActivityLog, ApiService, Client, Invoice, InvoiceStats, ManagedUser, Offer } from '../../services/api.service';
+import { ActivityLog, ApiService, Client, Invoice, InvoiceStats, ManagedUser, Offer, UpiAccount } from '../../services/api.service';
 import { CurrencyService } from '../../services/currency.service';
 
 type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | 'audit' | 'settings';
@@ -365,6 +365,73 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                     </tr>
                   } @empty {
                     <tr><td colspan="5" class="muted">No users found.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- BANK & UPI REGISTRY (CRUD + VALIDATOR) -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-head">
+              <h2>Bank &amp; UPI Registry ({{ upiAccounts().length }})</h2>
+              <button type="button" class="btn btn-ghost" (click)="loadUpiAccounts()">Refresh</button>
+            </div>
+
+            <!-- Live UPI Validator -->
+            <div class="filter-bar" style="margin-bottom: 14px;">
+              <input
+                type="text"
+                class="filter-input"
+                placeholder="Validate UPI ID (e.g. name@dobbypay)..."
+                [(ngModel)]="upiValidateQuery"
+              />
+              <button type="button" class="btn btn-primary" (click)="validateUpi()">Validate UPI</button>
+              @if (upiValidateResult()) {
+                <span class="muted" style="font-size: 13px;">{{ upiValidateResult() }}</span>
+              }
+            </div>
+
+            <!-- Bank-side Generate & Register New UPI -->
+            <form (ngSubmit)="registerBankUpi()" class="two-col" style="margin-bottom: 16px;">
+              <input type="text" name="ubank" [(ngModel)]="newUpi.bank_name" placeholder="Bank Name (e.g. HDFC Bank) *" required />
+              <input type="text" name="uholder" [(ngModel)]="newUpi.account_holder" placeholder="Account Holder Name *" required />
+              <input type="text" name="uacc" [(ngModel)]="newUpi.account_number" placeholder="Account Number *" required />
+              <input type="text" name="uifsc" [(ngModel)]="newUpi.ifsc_code" placeholder="IFSC (e.g. HDFC0001234) *" required />
+              <input type="text" name="uupi" [(ngModel)]="newUpi.upi_id" placeholder="Custom UPI ID (blank = auto-generate)" />
+              <input type="password" name="upin" [(ngModel)]="newUpi.upi_pin" placeholder="4-Digit UPI PIN *" maxlength="4" required />
+              <div style="grid-column: 1 / -1;">
+                <button type="submit" class="btn btn-primary">+ Generate &amp; Register Bank UPI</button>
+              </div>
+            </form>
+
+            <!-- Registered UPI Accounts Table -->
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>UPI ID</th>
+                    <th>Holder</th>
+                    <th>Bank / IFSC</th>
+                    <th>Account</th>
+                    <th>Balance</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (acc of upiAccounts(); track acc.id) {
+                    <tr>
+                      <td><strong>{{ acc.upi_id }}</strong></td>
+                      <td>{{ acc.account_holder }}</td>
+                      <td>{{ acc.bank_name }} <small class="muted">({{ acc.ifsc_code }})</small></td>
+                      <td class="muted">{{ acc.account_number }}</td>
+                      <td>{{ currencyService.formatInr(acc.balance) }}</td>
+                      <td>
+                        <button type="button" class="link-btn danger" (click)="removeUpiAccount(acc.id)">Delete</button>
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="6" class="muted">No UPI bank accounts registered yet.</td></tr>
                   }
                 </tbody>
               </table>
@@ -805,6 +872,18 @@ export class DashboardComponent implements OnInit {
 
   passwordForm = { current: '', next: '' };
 
+  readonly upiAccounts = signal<UpiAccount[]>([]);
+  readonly upiValidateResult = signal('');
+  upiValidateQuery = '';
+  newUpi = {
+    bank_name: '',
+    account_holder: '',
+    account_number: '',
+    ifsc_code: '',
+    upi_id: '',
+    upi_pin: '',
+  };
+
   readonly paidTotal = computed(() =>
     this.invoices()
       .filter((i) => i.status === 'paid')
@@ -869,6 +948,47 @@ export class DashboardComponent implements OnInit {
     this.api.getAdminUsers().subscribe({
       next: (res) => this.managedUsers.set(res?.users ?? []),
       error: () => this.flash('Failed to load users.'),
+    });
+    this.loadUpiAccounts();
+  }
+
+  loadUpiAccounts(): void {
+    this.api.listUpiAccounts().subscribe({
+      next: (res) => this.upiAccounts.set(res?.accounts ?? []),
+      error: () => {},
+    });
+  }
+
+  validateUpi(): void {
+    const q = this.upiValidateQuery.trim();
+    if (!q) {
+      this.upiValidateResult.set('Enter a UPI ID to validate.');
+      return;
+    }
+    this.api.validateUpiId(q).subscribe({
+      next: (res) => this.upiValidateResult.set(res?.message || (res?.valid ? 'Valid UPI ID' : 'Invalid UPI ID')),
+      error: () => this.upiValidateResult.set('Validation failed.'),
+    });
+  }
+
+  registerBankUpi(): void {
+    this.api.addUpiAccount(this.newUpi).subscribe({
+      next: (res) => {
+        this.flash(res?.message || 'Bank UPI account registered!');
+        this.newUpi = { bank_name: '', account_holder: '', account_number: '', ifsc_code: '', upi_id: '', upi_pin: '' };
+        this.loadUpiAccounts();
+      },
+      error: (err) => this.flash(err?.error?.message || 'Failed to register UPI account.'),
+    });
+  }
+
+  removeUpiAccount(id: number): void {
+    this.api.deleteUpiAccount(id).subscribe({
+      next: (res) => {
+        this.flash(res?.message || `UPI account #${id} deleted.`);
+        this.loadUpiAccounts();
+      },
+      error: (err) => this.flash(err?.error?.message || 'Failed to delete UPI account.'),
     });
   }
 
