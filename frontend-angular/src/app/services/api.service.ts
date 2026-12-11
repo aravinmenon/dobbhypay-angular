@@ -64,6 +64,15 @@ export interface ActivityLog {
   created_at: string;
 }
 
+export interface BankCheckResult {
+  success: boolean;
+  ifsc_verified: boolean;
+  bank: { name: string; branch: string; city: string; state: string } | null;
+  account_masked: string;
+  dobbypay_ledger: { upi_id: string; account_holder: string; bank_name: string; balance_inr: number } | null;
+  note: string;
+}
+
 export interface ManagedUser {
   id: number;
   name: string;
@@ -372,6 +381,11 @@ export class ApiService {
 
   deleteUpiAccount(id: number): Observable<{ success: boolean; message: string }> {
     return this.http.delete<{ success: boolean; message: string }>(`/api/upi/accounts/${id}`);
+  }
+
+  // ── Admin Bank Account Check (IFSC + ledger balance) ──
+  checkBankAccount(payload: { account_number: string; ifsc_code: string }): Observable<BankCheckResult> {
+    return this.http.post<BankCheckResult>('/api/admin/check-bank-account', payload);
   }
 
   // ── Subscriptions & Self-Service Billing ──

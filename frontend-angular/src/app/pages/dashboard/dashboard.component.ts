@@ -2,7 +2,7 @@ import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
-import { ActivityLog, ApiService, Client, Invoice, InvoiceStats, ManagedUser, Offer, UpiAccount } from '../../services/api.service';
+import { ActivityLog, ApiService, BankCheckResult, Client, Invoice, InvoiceStats, ManagedUser, Offer, UpiAccount } from '../../services/api.service';
 import { CurrencyService } from '../../services/currency.service';
 
 type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | 'audit' | 'settings';
@@ -369,6 +369,55 @@ type DashboardTab = 'overview' | 'invoices' | 'clients' | 'offers' | 'admin' | '
                 </tbody>
               </table>
             </div>
+          </div>
+
+          <!-- BANK ACCOUNT CHECK (IFSC verify + DobbyPay ledger balance) -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-head">
+              <h2>Bank Account Check</h2>
+            </div>
+            <form (ngSubmit)="runBankCheck()" class="two-col" style="margin-bottom: 14px;">
+              <input type="text" name="bcAcc" [(ngModel)]="bankCheck.account_number" placeholder="Account Number *" required />
+              <input type="text" name="bcIfsc" [(ngModel)]="bankCheck.ifsc_code" placeholder="IFSC (e.g. HDFC0001234) *" required />
+              <div style="grid-column: 1 / -1;">
+                <button type="submit" class="btn btn-primary" [disabled]="bankCheckLoading()">
+                  {{ bankCheckLoading() ? 'Checking...' : 'Check Account' }}
+                </button>
+              </div>
+            </form>
+
+            @if (bankCheckResult(); as r) {
+              <div class="profile-grid">
+                <div>
+                  <small class="muted">IFSC Verified</small>
+                  <p>{{ r.ifsc_verified ? 'Yes' : 'No (IFSC not found)' }}</p>
+                </div>
+                <div>
+                  <small class="muted">Bank</small>
+                  <p>{{ r.bank?.name || '-' }}</p>
+                </div>
+                <div>
+                  <small class="muted">Branch / City</small>
+                  <p>{{ r.bank?.branch || '-' }}{{ r.bank?.city ? ', ' + r.bank?.city : '' }}</p>
+                </div>
+                <div>
+                  <small class="muted">Account</small>
+                  <p>{{ r.account_masked }}</p>
+                </div>
+                <div>
+                  <small class="muted">DobbyPay Ledger Balance</small>
+                  <p>
+                    @if (r.dobbypay_ledger) {
+                      {{ currencyService.formatInr(r.dobbypay_ledger.balance_inr) }}
+                      <small class="muted">({{ r.dobbypay_ledger.upi_id }})</small>
+                    } @else {
+                      -
+                    }
+                  </p>
+                </div>
+              </div>
+              <p class="muted" style="font-size: 12px; margin-top: 10px;">{{ r.note }}</p>
+            }
           </div>
 
           <!-- BANK & UPI REGISTRY (CRUD + VALIDATOR) -->
@@ -875,6 +924,10 @@ export class DashboardComponent implements OnInit {
   readonly upiAccounts = signal<UpiAccount[]>([]);
   readonly upiValidateResult = signal('');
   upiValidateQuery = '';
+
+  bankCheck = { account_number: '', ifsc_code: '' };
+  readonly bankCheckLoading = signal(false);
+  readonly bankCheckResult = signal<BankCheckResult | null>(null);
   newUpi = {
     bank_name: '',
     account_holder: '',
@@ -956,6 +1009,26 @@ export class DashboardComponent implements OnInit {
     this.api.listUpiAccounts().subscribe({
       next: (res) => this.upiAccounts.set(res?.accounts ?? []),
       error: () => {},
+    });
+  }
+
+  runBankCheck(): void {
+    const acc = this.bankCheck.account_number.trim();
+    const ifsc = this.bankCheck.ifsc_code.trim().toUpperCase();
+    if (!acc || !ifsc) {
+      this.flash('Enter an account number and IFSC code.');
+      return;
+    }
+    this.bankCheckLoading.set(true);
+    this.api.checkBankAccount({ account_number: acc, ifsc_code: ifsc }).subscribe({
+      next: (res) => {
+        this.bankCheckResult.set(res);
+        this.bankCheckLoading.set(false);
+      },
+      error: (err) => {
+        this.bankCheckLoading.set(false);
+        this.flash(err?.error?.error || 'Bank check failed.');
+      },
     });
   }
 
